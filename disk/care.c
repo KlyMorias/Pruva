@@ -6,18 +6,7 @@
 #include "store.h"
 #include "exchange.h"
 #include "filehash.h"
-
-typedef struct {u64 lo,hi;} Range; /* half-open, measured in store records */
-typedef struct {int id;u64 lba;} Move;
-typedef struct {
-    Range used[FS_MAX*2],gap[FS_MAX+1],original[FS_MAX+1];
-    int id[FS_MAX];
-    unsigned n;
-    Move move[FS_MAX];
-    StoreSpace space;
-    u64 base,limit;
-    unsigned stride;
-} Plan;
+#include "packing.h"
 
 typedef struct {
     Plan plan;
@@ -37,108 +26,15 @@ static const char changed[]="Oturum veya disk değişti. İşlem durduruldu.";
 static const char damage[]="Dosya okunamadı veya doğrulama değeri eşleşmedi.";
 static const char failed[]="Disk kaydı doğrulanamadı. Bağlantıyı kontrol et.";
 
-static u64 width(Range r){return r.hi-r.lo;}
 static bool allowed(void){
     return volume&&!fs_locked&&!fs_failed&&!fs_dirty&&!exchange_busy()&&store_idle();
 }
-static void sort_add(Plan *p,unsigned *count,Span span,int id){
-    if(!span.chunks)return;
-    u64 lo=(span.lba-p->base)/p->stride;
-    unsigned at=(*count)++;
-    while(at&&p->used[at-1].lo>lo){
-        p->used[at]=p->used[at-1];
-        if(id>=0)p->id[at]=p->id[at-1];
-        at--;
-    }
-    p->used[at]=(Range){lo,lo+span.chunks};
-    if(id>=0)p->id[at]=id;
-}
-/* Choose a destination outside the free run being grown. Use the far
- * edge of each hole, so a partial allocation leaves its near edge free. */
-static int destination(const Plan *p,unsigned left,unsigned right,unsigned i){
-    u64 need=width(p->used[i]),best=UINT64_MAX;
-    int selected=-1;
-    for(unsigned k=0;k<=p->n;k++){
-        if(k>=left&&k<=right)continue;
-        u64 room=width(p->gap[k]);
-        if(need<=room&&room<best){selected=k;best=room;}
-    }
-    return selected;
-}
-static void arrange(Plan *p,unsigned anchor){
-    unsigned left=anchor,right=anchor;
-    StoreSpace *s=&p->space;
-    u64 size=width(p->gap[anchor]);
-    while(size){
-        int a=-1,b=-1;
-        if(left&&p->gap[left].lo==p->original[left].lo)
-            a=destination(p,left,right,left-1);
-        if(right<p->n&&p->gap[right].hi==p->original[right].hi)
-            b=destination(p,left,right,right);
-        if(a<0&&b<0)break;
-        /* Prefer the move that copies fewer records. */
-        bool before=b<0||(a>=0&&width(p->used[left-1])<=width(p->used[right]));
-        int target=before?a:b;
-        unsigned src=before?left-1:right;
-        u64 n=width(p->used[src]),to;
-        Range *gap=p->gap+target;
-        if((unsigned)target<left){to=gap->lo;gap->lo+=n;}
-        else{gap->hi-=n;to=gap->hi;}
-        unsigned next=before?--left:++right;
-        size+=n+width(p->gap[next]);
-        s->relocate+=n*FS_CHUNK;
-        p->move[s->moves++]=(Move){p->id[src],p->base+to*p->stride};
-    }
-    s->after=size*FS_CHUNK;
-}
 static bool plan_make(Plan *p){
-    memset(p,0,sizeof *p);
     if(!allowed()||!store_validate(volume,&state,false))return false;
-    StoreSpace *s=&p->space;
-    s->capacity=fs_store_capacity();
-    s->repair=fs_recovered;
-    p->base=plan_store(disk_plan(volume),volume->profiles,active_profile);
-    p->limit=s->capacity/FS_CHUNK;p->stride=store_stride(volume);
-    for(int i=FS_FIRST;i<FS_MAX;i++){
-        if(!node(i))continue;
-        s->items++;
-        if(folder(i))continue;
-        s->files++;
-        if(!fs_chunked(i))continue;
-        Span span=state.objects[i].area;
-        int j=FS_FIRST;
-        while(j<i&&state.objects[j].area.lba!=span.lba)j++;
-        if(j<i){s->shared++;continue;}
-        s->used+=(u64)span.chunks*FS_CHUNK;
-        sort_add(p,&p->n,span,i);
-    }
-    u64 pos=0;
-    unsigned anchor=0;
-    for(unsigned k=0;k<=p->n;k++){
-        u64 end=k==p->n?p->limit:p->used[k].lo;
-        if(end<pos||end>p->limit)return false;
-        p->gap[k]=p->original[k]=(Range){pos,end};
-        if(width(p->gap[k])>=width(p->gap[anchor]))anchor=k;
-        if(k<p->n)pos=p->used[k].hi;
-    }
-    arrange(p,anchor);
-    /* The previous tree can have duplicate references or share ranges
-     * with the present tree. Take a union, never a sum of both snapshots. */
-    unsigned all=p->n;
-    for(int i=FS_FIRST;i<FS_MAX;i++)sort_add(p,&all,state.previous[i],-1);
-    pos=0;
-    for(unsigned k=0;k<=all;k++){
-        u64 end=k==all?p->limit:p->used[k].lo;
-        if(end>pos){
-            u64 n=(end-pos)*FS_CHUNK;
-            s->available+=n;
-            if(s->largest<n)s->largest=n;
-        }
-        if(k<all&&pos<p->used[k].hi)pos=p->used[k].hi;
-    }
-    if(s->used+s->available>s->capacity)return false;
-    s->retained=s->capacity-s->used-s->available;
-    return s->largest<=s->after&&s->after<=s->capacity-s->used;
+    u64 base=plan_store(disk_plan(volume),volume->profiles,active_profile);
+    if(!packing_plan(p,&state,base,store_stride(volume),fs_store_capacity()/FS_CHUNK))return false;
+    p->space.repair=fs_recovered;
+    return true;
 }
 bool care_space(StoreSpace *out){
     if(!out||session)return false;

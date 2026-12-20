@@ -125,9 +125,13 @@ $(OUT)/cases/CPU.img: $(OUT)/cases/cpu.elf $(OUT)/Pruva.img
 .PHONY: test-cpu
 test-cpu: $(OUT)/cases/CPU.img
 	python3 tests/cpu.py
-$(OUT)/test-volume: disk/care.c kernel/agenda.c tests/volume.c tests/host_pages.c net/ipv4.c kernel/formula.c kernel/sheet.c kernel/inflate.c kernel/png.c kernel/jpeg.c kernel/zip.c kernel/deflate.c kernel/wave.c kernel/date.c disk/vault.c disk/backup.c disk/password.c $(OUT)/libnet.a disk/fat.c disk/exfat.c disk/archive.c disk/collection.c disk/exchange.c disk/store.c disk/batch.c disk/fs.c disk/appdata.c disk/storage.c disk/service.c disk/install.c disk/format.c kernel/lib.c kernel/text.c $(wildcard include/*.h)
+$(OUT)/test-volume: disk/care.c disk/packing.c disk/packing.h disk/store.h kernel/agenda.c tests/volume.c tests/host_pages.c net/ipv4.c kernel/formula.c kernel/sheet.c kernel/inflate.c kernel/png.c kernel/jpeg.c kernel/zip.c kernel/deflate.c kernel/wave.c kernel/date.c disk/vault.c disk/backup.c disk/password.c $(OUT)/libnet.a disk/fat.c disk/exfat.c disk/archive.c disk/collection.c disk/exchange.c disk/store.c disk/batch.c disk/fs.c disk/appdata.c disk/storage.c disk/service.c disk/install.c disk/format.c kernel/lib.c kernel/text.c $(wildcard include/*.h)
 	$(CC) $(CHECK_FLAGS) -fno-strict-aliasing $(filter %.c,$^) $(OUT)/libnet.a -o $@
-.PHONY: check-volume
+.PHONY: check-volume check-packing
+$(OUT)/test-packing: tests/packing.c disk/packing.c disk/packing.h include/care.h include/fs.h | $(OUT)
+	$(CC) $(CHECK_FLAGS) -Idisk $(filter %.c,$^) -o $@
+check-packing: $(OUT)/test-packing
+	$(OUT)/test-packing
 check-volume: $(OUT)/test-volume $(OUT)/Pruva.img
 	$(OUT)/test-volume $(OUT)/Pruva.img
 
