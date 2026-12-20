@@ -17,7 +17,7 @@ Pruva, x86-64 bilgisayarlar için Türkçe masaüstüne sahip bir işletim siste
 
 Geliştirme sürümüdür. Sınamalar QEMU sanal makinelerinde yapılıyor. Fiziksel PC uyumluluğu, güvenlik denetimi ve günlük kullanım güvenilirliği doğrulanmadı. Medya imzasızdır. Denemeler için yalnızca geçici sanal disk kullan. Kurulum onaydan sonra seçilen boş diske bölüm tablosu ve sistem yazar.
 
-`main` derlenebilir kaynakları içerir. `work/4kn` dalı dahili 4096 baytlık sektör desteği için ayrılmıştır. İlk aktarım noktasında henüz tamamlanmamıştır. Güncel durumu ve doğrulanan sürümü [DEVAM.md](DEVAM.md) belirtir.
+`main` derlenebilir kaynakları ve testleri içerir. UEFI ile 4096 baytlık mantıksal sektör kullanan NVMe ve VirtIO diskler de sınandı. Güncel durumu [DEVAM.md](DEVAM.md) belirtir. Git geçmişini çevrimdışı taşımak için temiz bir ana dalda `tools/devir` çalıştırılabilir.
 
 ## Hızlı başlangıç
 

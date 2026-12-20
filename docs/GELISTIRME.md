@@ -61,6 +61,8 @@ Ek testler için örnekler aşağıda.
 ~~~sh
 make layouts check-office check-publish check-blocks check-agenda
 python3 tests/install.py ide nvme virtio virtio1
+python3 tests/install.py sata512e ide512e
+python3 tests/native_disk.py
 python3 tests/hid_vm.py --all
 python3 tests/blocks.py --vm
 python3 tests/exfat.py --native4k
@@ -69,7 +71,15 @@ python3 tests/workbook.py
 python3 tests/recorder.py
 ~~~
 
+`tests/native_disk.py` sıfırdan iki 384 MiB sanal diske kurar. QEMU cihazları, NVMe ve modern VirtIO üzerinden doğrudan 4096 baytlık mantıksal sektör sunar. Üst ve alt GPT tablolarını bağımsız olarak okur, FAT bölümlerini standart araçlarla denetler ve dışa aktarma ile onarımı dener. `tests/install.py sata512e ide512e` mantıksal 512, fiziksel 4096 baytlık aygıtlarla çalışır. QEMU’nun IDE aygıtı yerel 4096 baytlık mantıksal sektör sunmaz. ATA IDENTIFY ayrıştırıcısı için `make check-blocks` kullanılır.
+
 Bazı testler ana sistemde ilave araçlar ister. Bunlar arasında FFmpeg, ALSA geliştirme başlıkları, Poppler, Python için numpy, cryptography, icalendar, openpyxl, xlsxwriter, python-docx, PyMuPDF, pypdf, fonttools ve reportlab yer alır. Ayrıntılar her testin başında bulunur. `tests/net.py --trusted` ayrı bir geçici test kökü oluşturur. Bu kökü dağıtım görüntüsüne veya depoya ekleme.
+
+## Çevrimdışı devir
+
+Git ve Python 3 bulunan ana makinede, tam geçmişi olan temiz bir `main` dalında `tools/devir` çalıştır. Komut `out/Pruva-Devam-<commit>.zip` oluşturur. İstersen yeni bir ZIP yolu belirtebilirsin. Paket içine son kaynağın yanı sıra `main` geçmişi, bu geçmişe ait `vm-*` etiketleri ve kullanım notu yazılır. Betik paketten yeni bir klon alır, `git fsck --strict --full` çalıştırır ve kaydedilen commit’i karşılaştırır. Çıktının SHA-256 özeti terminale yazılır.
+
+Bu komut GitHub’a bağlanmaz, kendi başına commit veya push yapmaz. Paket tüm ana dal geçmişini içerdiği için özel tut. Henüz ana dala girmemiş çalışma dallarını korumak için ayrıca GitHub’a gönder ve uzak commit’i doğrula. Kullanıcı verilerini, erişim bilgilerini ve sanal diskleri Git'e ekleme.
 
 ## Dosya düzeni
 

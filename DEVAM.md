@@ -26,12 +26,13 @@ git log --all --oneline --decorate --graph -12
 
 | Konum | Durum |
 | --- | --- |
-| `main` | Doğrulanmış başlangıç sürümü ve oturumlar arası aktarım bilgileri |
+| `main` | Çalışan kaynaklar, testler, geliştirme araçları ve devir rehberi |
 | `vm-2026.12-01` | İlk korunan sürüm. Kod `580ac6f`, kılavuzla birlikte `5460b86` |
-| `work/4kn` | `c401c50` ile dahili 4Kn desteği çalışıyor. `9a563c7` önceki, eksik taslak. Doğrudan son commit'i kullan. |
-| `work/dev-env` | `5e75ee1` ile Docker tabanlı derleme ve QEMU çalıştırıcısı. Başlangıçta `tools/dev --help` çalıştır. |
+| `vm-2026.12-02` | Dahili 4Kn, 512e sınamaları, Docker araçları ve `tools/devir` |
 
-**Sıradaki iş** son iki dalın doğrulamalarını bitirip ana dala birlikte almak. Ana dalda yer alanları tekrar birleştirme. Değişiklik öncesi ve sonrası [derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Ardından gerçek PC uyumluluğu, veri güvenliği, günlük işlevler ve masaüstü kalitesini geliştirmeye devam et. Oturumu kapatmadan önce bu dosyadaki durumu güncelle, çalışmayı Git’e işle ve yetkili özel depodaki dalı doğrula. Çalışmayan taslakları ayrı bir dalda tut.
+`work/4kn` ve `work/dev-env` dalları ana dala alındı. Eski `9a563c7` taslağını ve önceki devir paketindeki 4Kn yamasını tekrar uygulama. Sonraki çalışmalara güncel `origin/main` üzerinden başla. Varsa henüz birleşmemiş dalları kontrol et.
+
+**Sıradaki iş** gerçek PC uyumluluğunu, veri güvenliğini ve günlük kullanımı geliştir. Önceliklerden biri kurulu diskte yeterli alan varken büyük dosyalarla çalışmayı kolaylaştırmak. [Derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Çalışırken düzenli kayıt noktaları oluştur, çalışmayan taslakları ayrı bir dalda tut ve bu dosyayı güncel bırak. Yeni kayıtları yetkili özel depoya gönderip uzak dalın aynı commit’te olduğunu doğrula. Çevrimdışı kopya için temiz ana dalda `tools/devir` çalıştır.
 
 ## Ürün öncelikleri
 
@@ -46,6 +47,8 @@ git log --all --oneline --decorate --graph -12
 İlk kaynak commit’i GitHub’dan ve taşınabilir yedekten ayrı ayrı açıldı. Aynı araçlarla oluşturulan ISO ve IMG dosyaları birebir eşleşti. `make check check-hid check-volume` ve `tests/media.py` geçti. `tests/machine.py` ISO ve IMG ile BIOS ve UEFI’yi açtı. `tests/install.py sata` ve `tests/install.py nvme` geçici diske kurulum ve kurulum medyası olmadan açılışı doğruladı. `tests/forms.py` Türkçe arama, onay ve iptali yerel HTTP servisine karşı sınadı.
 
 `work/4kn` üzerinde `make check-volume check-blocks check-exfat layouts` ile `python3 tests/native_disk.py` geçti. NVMe ve VirtIO diskler gerçek 4096 baytlık mantıksal sektör bildirdi. 384 MiB sanal hedefte FAT32 EFI bölümü 272 MiB. İki GPT, FAT16 paylaşımı, Türkçe adlarla üç dışa aktarma, yedek sistemden açılış, açık onaylı onarım ve onarım sonrasında tüm diskin birebir SHA-256 eşleşmesi doğrulandı. Dört profil ve hata enjeksiyonu RAM diskte sınandı. `tests/blocks.py --vm` ile `tests/exfat.py --native4k` harici salt okunur aygıtlara yöneliktir.
+
+Ayrı Docker ortamında temiz derleme ile üretilen ilk ISO ana makinedeki ISO ile eşleşti. BIOS, UEFI, SATA ve GET form sınamaları konteynerde de geçti. `make check-blocks` ATA IDENTIFY için 512n, 512e, 4Kn ve geçersiz değerleri sınar. QEMU ile 512e SATA ve IDE kurulumu, 512 baytlık SATA ve IDE kurulumu ve medyasız soğuk açılışlar sınandı.
 
 ## Sınırlar
 
