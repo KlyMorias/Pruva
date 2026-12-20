@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Make a private, offline handoff for the checked-out Pruva main branch."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MESSAGE = """Pruva’yı devral. Önce DEVAM.md dosyasını ve son commit’leri oku.
+Çalışan ana dalı koruyarak kaldığın yerden devam et.
+Testleri kendin QEMU’da yap."""
+
+
+def git(*args, cwd=ROOT):
+    return subprocess.check_output(["git", *args], cwd=cwd).decode().strip()
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def prepare(path):
+    if git("branch", "--show-current") != "main":
+        raise SystemExit("Önce korunacak sürümün bulunduğu main dalına geç.")
+    if git("status", "--porcelain=v1", "--untracked-files=normal"):
+        raise SystemExit("Kaydedilmemiş dosyalar var. Pakete yalnızca commit'ler girer.")
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        raise SystemExit("Tam geçmişi içeren bir klon gerekli.")
+    commit = git("rev-parse", "refs/heads/main")
+    tags = git("tag", "--merged", commit, "--list", "vm-*").splitlines()
+    bundle = path / "Pruva.bundle"
+    git("bundle", "create", str(bundle), "refs/heads/main",
+        *["refs/tags/" + tag for tag in tags])
+    git("bundle", "verify", str(bundle))
+    # A fresh clone proves the history is complete without the original .git.
+    restored = path / "restore"
+    git("clone", "-q", "--branch", "main", str(bundle), str(restored))
+    git("fsck", "--strict", "--full", cwd=restored)
+    if git("rev-parse", "HEAD", cwd=restored) != commit:
+        raise SystemExit("Paket hazırlanırken main değişti. Yeniden çalıştır.")
+    guide = f"""PRUVA · ÇEVRİMDIŞI GELİŞTİRME PAKETİ
+main  {commit}
+
+Bu özel paket ana dalı ve bu dala alınan vm-* etiketlerini içerir.
+Çalışma dalları, kişisel ayarlar, test diskleri ve açık sohbet dahil değildir.
+Ortak veya herkese açık alanlara yükleme.
+
+Güncel GitHub kaynağı
+https://github.com/KlyMorias/Pruva
+
+Diğer hesabın Codex ortamında bu özel depoya erişebilen GitHub hesabını
+bağla. KlyMorias/Pruva deposunu ve main dalını seç. Şifreni veya anahtarını
+sohbet mesajına yazma. Yeni sohbete şu metni gönderebilirsin.
+
+{MESSAGE}
+
+Çevrimdışı devam ediyorsan ZIP'i yeni bir dizine aç. Pruva/ klasöründe
+okunabilir kaynaklar var. Commit geçmişi için aşağıdaki komutları kullan.
+
+git clone --branch main Pruva.bundle Pruva-Git
+cd Pruva-Git
+git log --oneline --decorate -12
+
+Önce DEVAM.md ve docs/GELISTIRME.md dosyalarını oku.
+Bağlantı geri geldiğinde güncel dalı kontrol etmek için klonda bir kez çalıştır.
+
+git remote rename origin yedek
+git remote add origin https://github.com/KlyMorias/Pruva.git
+git fetch origin --tags
+git log --left-right --oneline main...origin/main
+git branch --set-upstream-to=origin/main main
+git merge --ff-only origin/main
+
+Dallar ayrıldıysa zorla gönderme. Yerel çalışmayı ayrı bir dalda koru
+ve iki taraftaki değişiklikleri incele.
+
+Pruva.bundle SHA-256  {digest(bundle)}
+"""
+    output = path / "Pruva-Devam.zip"
+    git("archive", "--format=zip", "--prefix=Pruva/", "-o", str(output), commit)
+    with zipfile.ZipFile(output, "a") as archive:
+        archive.write(bundle, "Pruva.bundle")
+        archive.writestr("BASLA.txt", guide)
+    with zipfile.ZipFile(output) as archive:
+        if archive.testzip() or archive.read("Pruva/DEVAM.md") != (restored / "DEVAM.md").read_bytes():
+            raise SystemExit("Arşiv doğrulanamadı.")
+        if hashlib.sha256(archive.read("Pruva.bundle")).hexdigest() != digest(bundle):
+            raise SystemExit("Geçmiş doğrulanamadı.")
+    return output, commit
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Doğrulanmış Pruva devir paketini yerel olarak hazırla.")
+    parser.add_argument("zip", nargs="?", type=Path,
+                        help="yeni ZIP dosyası (varsayılan out/Pruva-Devam-<commit>.zip)")
+    args = parser.parse_args()
+    os.umask(0o077)
+    destination = args.zip or ROOT / "out" / f"Pruva-Devam-{git('rev-parse', '--short', 'HEAD')}.zip"
+    if destination.suffix.lower() != ".zip" or destination.exists() or destination.is_symlink():
+        parser.error("Mevcut olmayan bir .zip yolu belirt.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent.resolve()) as work:
+        path = Path(work)
+        archive, commit = prepare(path)
+        os.link(archive, destination)
+        print(f"Doğrulandı  main {commit}")
+        print(f"{digest(destination)}  {destination}")
+
+
+if __name__ == "__main__":
+    main()
