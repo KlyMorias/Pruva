@@ -576,8 +576,11 @@ int fs_write_event(int id,int y,int m,int d,const char *s){
 }
 void size_str(char *s,int cap,u32 n){
     if(n<1024)fmt(s,cap,"%u B",n);
-    else if(n<1048576)fmt(s,cap,"%u,%u KiB",n>>10,(n&1023)*10/1024);
-    else fmt(s,cap,"%u,%u MiB",n>>20,(n&1048575)*10/1048576);
+    else{
+        u32 unit=n<1048576?1024:1048576;
+        u32 tenths=((u64)n*10+unit/2)/unit;
+        fmt(s,cap,"%u,%u %s",tenths/10,tenths%10,unit==1024?"KiB":"MiB");
+    }
 }
 static bool terminated(const char *s,int n){for(int i=0;i<n;i++)if(!s[i])return true;return false;}
 static bool tree_connected(const State *tree,int id){

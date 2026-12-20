@@ -2,6 +2,7 @@
 #include "dock.h"
 #include "lock.h"
 #include "service.h"
+#include "care.h"
 int ui_mode;
 u64 frame_count;
 static bool power_dialog,save_error;
@@ -80,7 +81,8 @@ void ui_event(Event e){
         pressed=(Hit){.owner=OWNER_NONE};dirty=true;if(!same)return;
     }
     if(power_dialog){power_input(e,target);return;}
-    if(ui_mode==MODE_SECURITY)security_input(e,target);
+    if(ui_mode==MODE_CARE)care_input(e,target);
+    else if(ui_mode==MODE_SECURITY)security_input(e,target);
     else if(ui_mode==MODE_PROFILES)profiles_input(e,target);
     else if(ui_mode==MODE_BACKUP)backup_input(e,target);
     else if(ui_mode==MODE_SERVICE)maintain_input(e,target);
@@ -94,6 +96,7 @@ static void check_idle(void){
         last_input=now;return;
     }
     if(now-last_input<idle_duration()||pointer_buttons)return;
+    if(ui_mode==MODE_CARE)care_cancel();
     if(ui_mode==MODE_PROFILES&&!profiles_idle())return;
     if(ui_mode==MODE_SECURITY&&!security_idle())return;
     if(ui_mode==MODE_BACKUP&&!backup_idle())return;
@@ -117,6 +120,7 @@ void ui_tick(void){
     if(ui_mode==MODE_BACKUP)backup_tick();
     if(ui_mode==MODE_PROFILES)profiles_tick();
     if(ui_mode==MODE_SECURITY)security_tick();
+    if(ui_mode==MODE_CARE)care_view_tick();
     check_idle();
     if(ui_mode==MODE_DESKTOP)desktop_tick();
     else if(recorder_active())recorder_finish();
@@ -131,7 +135,8 @@ void ui_frame(void){
     animation_begin();
     frame_count++;dirty=false;ui_begin();
     if(ui_mode!=MODE_DESKTOP||!video_cinema())background();
-    if(ui_mode==MODE_SECURITY)security_draw();
+    if(ui_mode==MODE_CARE)care_draw();
+    else if(ui_mode==MODE_SECURITY)security_draw();
     else if(ui_mode==MODE_PROFILES)profiles_draw();
     else if(ui_mode==MODE_BACKUP)backup_draw();
     else if(ui_mode==MODE_SERVICE)maintain_draw();

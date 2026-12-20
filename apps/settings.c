@@ -1,7 +1,8 @@
 #include "sound.h"
 #include "network.h"
 #include "apps.h"
-enum { PAGE=1,STYLE,WALL,ACCENT,LIGHT,USER,DESK,DOCK,MOTION,KEYMAP,SPEED,SOUND,TZ,SECONDS,SETUP,HELP,FILES,APPLY,NET,ICONS,GLASS,NET_MODE,IP_FIELD,NET_APPLY,NET_RESET,MASTER,SCALE,CURSOR,CONTRAST,RECOVERY,BACKUP,PROFILES,SECURITY };
+#include "care.h"
+enum { PAGE=1,STYLE,WALL,ACCENT,LIGHT,USER,DESK,DOCK,MOTION,KEYMAP,SPEED,SOUND,TZ,SECONDS,SETUP,HELP,FILES,APPLY,NET,ICONS,GLASS,NET_MODE,IP_FIELD,NET_APPLY,NET_RESET,MASTER,SCALE,CURSOR,CONTRAST,RECOVERY,BACKUP,PROFILES,SECURITY,CARE };
 static int page;
 static const char *titles[]={"Görünüm","Simgeler ve cam","Masaüstü","Aygıtlar","Tarih ve saat","Depolama","Hakkında","Ethernet","Ekran"};
 static int picts[]={S_PALETTE,S_GRID,S_MONITOR,S_KEYBOARD,S_CLOCK,S_DISK,S_INFO,S_NET,S_ZOOM};
@@ -341,16 +342,38 @@ static void display_view(Rect r){
     action_row(box(x,next,w,min(73,bottom(r)-next)),"Yüksek karşıtlık",
                "Metni ve kenarları belirginleştir",CONTRAST,prefs.contrast);
 }
+/* Storage planning only changes on commit. Keep it off the redraw path. */
+static u64 retained_space(void){
+    static u64 generation,held;
+    static Drive *owner;
+    static unsigned profile;
+    if(!volume||fs_dirty||fs_failed)return 0;
+    if(owner!=volume||profile!=active_profile||generation!=fs_generation){
+        StoreSpace report;
+        if(!care_space(&report))return 0;
+        generation=fs_generation;owner=volume;profile=active_profile;held=report.retained;
+    }
+    return held;
+}
 static void storage(Rect r){
     int x=r.x,y=r.y,w=r.w;
     Rect b=box(x,y,w,123);card(b,15);
     app_icon(I_DISK,x+16,y+16,49);
     text(x+80,y+29,B16,th.ink,volume?(fs_encrypted?"PruvaFS   ·   Şifreli":"PruvaFS   ·   Parolasız"):"Geçici depolama");
-    char amount[40],total[40],subtitle[100];fs_size(amount,sizeof amount,fs_used());fs_size(total,sizeof total,fs_capacity());
+    u64 held=retained_space(),used=fs_used(),capacity=fs_capacity();
+    char amount[40],total[40],subtitle[136];
+    fs_size(amount,sizeof amount,used);fs_size(total,sizeof total,capacity);
     FMT(subtitle,"%s kullanılıyor   ·   %s kapasite",amount,total);
-    text(x+80,y+54,M13,th.subtle,subtitle);
+    trunc_text(x+80,y+54,w-92,M13,th.subtle,subtitle);
     Rect bar=box(x+20,y+86,w-40,9);rounded(bar,5,th.line,255);
-    bar.w=max(4,(int)((u64)bar.w*fs_used()/fs_capacity()));rounded(bar,5,th.accent,255);
+    if(held){
+        int occupied=(int)((u64)bar.w*(used+held)/capacity);
+        rounded(box(bar.x,bar.y,max(5,occupied),bar.h),5,th.dark?0xedb974:0xb96611,255);
+        fs_size(amount,sizeof amount,held);
+        FMT(subtitle,"%s önceki kayıt için ayrıldı",amount);
+        trunc_text(x+20,y+108,w-40,M12,th.subtle,subtitle);
+    }
+    bar.w=max(4,(int)((u64)bar.w*used/capacity));rounded(bar,5,th.accent,255);
     int j=0;for(int i=FS_FIRST;i<FS_MAX;i++)if(node(i))j++;
     char count[40];FMT(count,"%d / %d",j,FS_MAX-FS_FIRST);
     value_line(x+4,y+155,w-8,"Öğe sayısı",count);
@@ -361,7 +384,10 @@ static void storage(Rect r){
     }else paragraph(x+4,y+198,w-8,R14,fs_failed?th.bad:th.subtle,22,fs_failed?
         "Disk açılamadığı için dosyalar yalnızca bellekte tutuluyor. Kapatırsan değişiklikler silinir.":
         "Oturumunu kapatınca dosyaların silinir. Açık oturumdaki dosyalarını kalıcı olarak saklamak için Pruva’yı boş bir diske kur.");
-    btn(box(x,y+278,163,40),FILES,0,"Dosyaları aç",S_FOLDER,false,false);
+    if(volume){
+        btn(box(x,y+278,164,40),CARE,0,"Alanı yönet   F7",S_DISK,false,false);
+        if(w>=508)btn(box(x+173,y+278,145,40),FILES,0,"Dosyaları aç",S_FOLDER,false,false);
+    }else btn(box(x,y+278,163,40),FILES,0,"Dosyaları aç",S_FOLDER,false,false);
     if(!payload->installed)btn(box(right(b)-172,y+278,172,40),SETUP,0,"Pruva’yı kur",S_DOWNLOAD,true,false);
     if(volume)btn(box(right(b)-172,y+278,172,40),APPLY,0,"Şimdi kaydet",S_SAVE,true,false);
 }
@@ -424,6 +450,7 @@ void settings_event(Event e,Hit h){
         if(page==PREF_GENERAL&&fs_encrypted&&e.key==KEY_F5){security_open();return;}
         if(page==PREF_GENERAL&&volume&&profile_count()>1&&e.key==KEY_F9){profiles_open();return;}
         if(page==PREF_STORAGE&&volume&&e.key==KEY_F9){backup_screen();return;}
+        if(page==PREF_STORAGE&&volume&&e.key==KEY_F7){care_open();return;}
         if(page==PREF_STORAGE&&volume&&e.key==KEY_F8){maintain_open();return;}
         if(e.key==KEY_UP||e.key==KEY_DOWN||e.key==KEY_TAB){
             bool back=e.key==KEY_UP||(e.key==KEY_TAB&&(e.mods&MOD_SHIFT));
@@ -478,6 +505,7 @@ void settings_event(Event e,Hit h){
         case BACKUP:backup_screen();return;
         case PROFILES:profiles_open();return;
         case SECURITY:security_open();return;
+        case CARE:care_open();return;
         case FILES:launch(APP_FILES,0);return;
         case HELP:launch(APP_GUIDE,0);return;
         case NET:launch(APP_WEB,-1);return;

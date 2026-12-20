@@ -192,7 +192,7 @@ const char *exchange_begin(Fat *v,const FatItem *f,int *saved){
     if((type==NODE_NOTE&&n>65536)||((type==NODE_ARCHIVE||type==NODE_PDF||type==NODE_WORD||type==NODE_BOOK)&&n>FS_WHOLE))type=NODE_BINARY;
     if(stream_file(type)&&n>=FS_CHUNK&&fs_store_capacity()){
         if(!fat_stream_begin(&stream,v,f))return "Kaynak dosya geçersiz.";
-        if(!store_begin(&writer,n,true))return "Ek depolama alanı yetersiz veya ulaşılamıyor.";
+        if(!store_begin(&writer,n,true))return "Boş alanı Ayarlar → Depolama → Alanı yönet ile kontrol et.";
         incoming=*f;incoming_type=type;bad_audio=bad_video=false;
         logf_("Exchange: copying type=%d bytes=%u\n",type,n);
         return NULL;

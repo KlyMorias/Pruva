@@ -13,7 +13,7 @@ static const Chapter chapters[]={
         {"Klasör oluştur","Dosyalar’da bir klasör seç. Ctrl + Shift + N yeni klasör, Ctrl + N yeni not oluşturur. F2 ile adı değiştirebilirsin.",APP_FILES},
         {"Yaz ve geri al","Notlar otomatik kaydeder. Ctrl + S hemen kaydeder. Ctrl + Z geri alır, Ctrl + Y işlemi yineler. Her not en fazla 32 KiB olabilir.",APP_NOTES},
         {"Taşı ve geri yükle","Öğeyi seç, Ctrl + X’e bas, hedef klasörde Ctrl + V kullan. Delete öğeyi Çöp Kutusu’na taşır. Orada geri yükleyebilirsin.",APP_FILES},
-        {"Depolama","PruvaFS 504 öğe ve 15 MiB yerel alan sunar. 144 MiB ve üzeri diskte büyük dosyalar için ek alan ayrılır.",APP_SETTINGS}
+        {"Depolama","Profil başına 504 öğe ve 15 MiB yerel alan var. Ayarlar → Depolama → Alanı yönet ile büyük dosya alanını denetleyebilirsin.",APP_SETTINGS}
     }},
     {"Üretim","Çiz, dinle ve oyna",S_PALETTE,{
         {"Çizim","Tab ile araçları aç. Ctrl + V ile görsel yapıştır. C kırpar, X mozaik yapar. Ctrl + Shift + S ile PNG veya BMP kaydet.",APP_PAINT},

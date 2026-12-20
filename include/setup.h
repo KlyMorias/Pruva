@@ -2,10 +2,14 @@
 #define PRUVA_SETUP_H
 #include "fs.h"
 #include "ui.h"
-enum { MODE_WELCOME,MODE_SETUP,MODE_DESKTOP,MODE_LOCKED,MODE_SERVICE,MODE_BACKUP,MODE_PROFILES,MODE_SECURITY };
+enum { MODE_WELCOME,MODE_SETUP,MODE_DESKTOP,MODE_LOCKED,MODE_SERVICE,MODE_BACKUP,MODE_PROFILES,MODE_SECURITY,MODE_CARE };
 extern int ui_mode;
 void enter_desktop(void);
 void open_setup(void);
+void care_open(void);
+void care_view_tick(void);
+void care_draw(void);
+void care_input(Event e,Hit h);
 void security_open(void);
 void security_draw(void);
 void security_input(Event e,Hit h);
