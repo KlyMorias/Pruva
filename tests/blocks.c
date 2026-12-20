@@ -61,6 +61,32 @@ bool usb_bulk_read(void *ctx,const u8 *cmd,int len,void *p,u32 bytes){
     }
     return false;
 }
+/* ATA IDENTIFY always returns 256 words, even on a 4096-byte drive. */
+static void identify(void){
+    Drive d={0};
+    u16 id[256]={0};
+    assert(!ata_identity(&d,id));
+    id[49]=1<<9;
+    assert(!ata_identity(&d,id));
+    id[60]=7;id[61]=2;
+    id[27]=0x4142;id[10]=0x4344;
+    assert(ata_identity(&d,id)&&d.sectors==131079&&d.logical_bytes==512);
+    assert(!strcmp(d.model,"AB")&&!strcmp(d.serial,"CD"));
+    id[83]=1<<10;id[100]=0x55;id[102]=2;
+    u64 count=0x200000055ull;
+    id[106]=0x6003; /* 512e: eight logical sectors per physical sector */
+    assert(ata_identity(&d,id)&&d.sectors==count&&d.logical_bytes==512);
+    id[106]=0x5000;id[117]=2048;
+    assert(ata_identity(&d,id)&&d.sectors==8*count&&d.logical_bytes==4096);
+    id[118]=1;assert(!ata_identity(&d,id));
+    id[118]=0;id[117]=1024;assert(!ata_identity(&d,id));
+    id[117]=0;assert(!ata_identity(&d,id));
+    id[106]=0xffff; /* validity marker absent, must ignore words 117 and 118 */
+    assert(ata_identity(&d,id)&&d.sectors==count&&d.logical_bytes==512);
+    id[103]=1;assert(!ata_identity(&d,id));
+    id[103]=0;id[0]=0x8000;assert(!ata_identity(&d,id));
+    puts("PASS ATA IDENTIFY LBA28, LBA48, 512n, 512e, 4Kn, invalid sizes and ATAPI exclusion");
+}
 static void transfers(void){
     u8 buf[512*133+2];
     disk.last=UINT32_MAX+19ull;
@@ -131,6 +157,7 @@ static void filesystem(const char *name,u32 width,int bits){
 }
 int main(int argc,char **argv){
     assert((argc-1)%3==0);
+    identify();
     transfers();
     for(int k=1;k<argc;k+=3)filesystem(argv[k],atoi(argv[k+1]),atoi(argv[k+2]));
 }

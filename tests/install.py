@@ -5,8 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 import sys,time
 
 def opts(bus,path):
-    args={'chipset':'pc' if bus=='ide' else 'q35','efi':bus!='ide'}
-    if bus in ('nvme4k','virtio4k'):
+    legacy=bus in ('ide','ide512e')
+    args={'chipset':'pc' if legacy else 'q35','efi':not legacy}
+    if bus in ('sata512e','ide512e'):
+        args['extra']=['-drive',f'file={path},format=raw,if=none,id=dev512',
+                       '-device','ide-hd,bus=ide.0,drive=dev512,logical_block_size=512,physical_block_size=4096']
+    elif bus in ('nvme4k','virtio4k'):
         controller='nvme,serial=PRUVA4KN' if bus=='nvme4k' else 'virtio-blk-pci,disable-legacy=on'
         args['extra']=['-drive',f'file={path},format=raw,if=none,id=dev4k',
                        '-device',controller+',drive=dev4k,logical_block_size=4096,physical_block_size=4096']
@@ -15,7 +19,8 @@ def opts(bus,path):
         args['extra']=['-drive',f'file={path},format=raw,if=none,id=vtest','-device','virtio-blk-pci,drive=vtest'+mode]
     elif bus=='nvme':
         args['extra']=['-drive',f'file={path},format=raw,if=none,id=nvtest','-device','nvme,drive=nvtest,serial=PRUVATEST']
-    else:args['disk']=path
+    elif bus in ('ide','sata'):args['disk']=path
+    else:raise ValueError('Unknown emulated drive: '+str(bus))
     return args
 def run(bus,size_mib=128,label=None,profile=None):
     if bus in ('nvme4k','virtio4k') and size_mib==128:size_mib=384
@@ -43,7 +48,7 @@ def run(bus,size_mib=128,label=None,profile=None):
         v.key('ret')
         v.wait('INSTALL preflight')
         v.shot('progress',1)
-        v.wait('INSTALL complete',100)
+        v.wait('INSTALL complete',240 if bus in ('ide','ide512e') else 120)
         v.shot('complete',.5)
         print(bus,v.read()[-630:],time.monotonic()-start,flush=True)
         v.key('ret')

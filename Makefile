@@ -287,7 +287,7 @@ check-record: $(OUT)/test-record
 	$(OUT)/test-record
 
 .PHONY: check-blocks
-$(OUT)/test-blocks: tests/blocks.c drivers/scsi.c disk/storage.c disk/fs.c disk/fat.c disk/exfat.c kernel/text.c kernel/lib.c include/exchange.h include/storage.h disk/exfat.h | $(OUT)
+$(OUT)/test-blocks: tests/blocks.c drivers/ata.c drivers/scsi.c disk/storage.c disk/fs.c disk/fat.c disk/exfat.c kernel/text.c kernel/lib.c include/exchange.h include/storage.h disk/exfat.h | $(OUT)
 	$(CC) $(CHECK_FLAGS) -Idrivers -ffunction-sections -fdata-sections -Wl,--gc-sections $(filter %.c,$^) -o $@
 check-blocks: $(OUT)/test-blocks
 	python3 tests/blocks.py
