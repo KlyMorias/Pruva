@@ -1,5 +1,24 @@
 # Derleme ve sanal makine
 
+## Hazır geliştirme ortamı
+
+Docker ve Bash bulunan x86-64 bir ana makinede yalnızca depoyu klonlamak yeterlidir. Proje kökünde çalıştır.
+
+~~~sh
+tools/dev
+tools/dev make check check-hid
+tools/dev python3 tests/machine.py
+tools/dev python3 tests/install.py sata
+~~~
+
+İlk çalıştırma sabit kimlikli Debian 13 görüntüsünü ve imzalı paket dizinlerinden derleme araçlarını indirir. Sonraki çalışmalarda yerel Docker önbelleği kullanılır. QEMU yazılım emülasyonu ile çalıştığı için ayrıcalıklı konteyner veya KVM aygıtı gerekmez.
+
+- `tools/dev` komutu varsayılan olarak `make -j4` çalıştırır. `tools/dev bash` geçici bir kabuk açar.
+- `tools/dev --full make check-office check-agenda` ek belge, takvim ve medya test araçlarını içeren daha geniş ortamı oluşturur.
+- Kaynak klasörleri salt okunur, `out/` ve `.work/` yazılabilir bağlanır. Kullanıcının Git ayarları, erişim bilgileri ve fiziksel diskleri bağlanmaz. Derleme görüntüsü oluşturulurken Docker'a proje dosyaları gönderilmez.
+- Komutlar bir dış ağ bağlantısı olmadan çalışır. Yerel HTTP denemeleri aynı ortamın geri döngü adresini kullanır. Değişiklik yapmak için kodu dışarıdaki editöründe düzenle.
+- Ana sistemde ve Docker'da farklı derleyici sürümleri kullanıyorsan aynı `out/` klasörünü karıştırma. Yeni bir klon ile başla veya yalnızca yeniden üretilebilir derleme çıktılarını temizledikten sonra devam et. Görüntü kimliği sabit olsa da Debian güncelleme paketleri değişebilir.
+
 ## Ana makine
 
 Derlemeyi x86-64 üzerinde, GNU araçlarına sahip bir ortamda yap. Debian 13 bu iş için denenmiş bir örnektir. Oluşan sistem, kendi çekirdeği ile açılır. Derleme makinesinin çekirdeği veya çalışma zamanı kitaplıkları görüntüye eklenmez.

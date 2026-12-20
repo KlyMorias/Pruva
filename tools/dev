@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Compile or test without installing the development toolchain on the host.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+profile=base
+case "${1:-}" in
+    -h|--help)
+        cat <<'HELP'
+Pruva geliştirme ortamı
+  tools/dev                              ISO ve IMG derle
+  tools/dev make check check-hid         Ana makine denetimlerini çalıştır
+  tools/dev python3 tests/machine.py     BIOS ve UEFI açılışlarını sına
+  tools/dev --full make check-office     Belge test araçlarını da ekle
+  tools/dev --full bash                  Ortamda etkileşimli kabuk aç
+HELP
+        exit 0 ;;
+    --full) profile=full; shift ;;
+esac
+if ! command -v docker >/dev/null; then
+    echo "Docker bulunamadı. Yerel kurulum için docs/GELISTIRME.md dosyasına bak." >&2
+    exit 1
+fi
+if ! docker version --format '{{.Server.Version}}' >/dev/null; then
+    echo "Docker sunucusuna bağlanılamadı." >&2
+    exit 1
+fi
+image="pruva-dev:$profile"
+# Reuse cached layers for an identical Dockerfile. Tests cannot contact
+# external services, and no checkout data is sent to the image builder.
+docker build --quiet --platform linux/amd64 --target "$profile" -t "$image" - < tools/Dockerfile >/dev/null
+args=(--rm --platform linux/amd64 --network none --read-only
+    --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt=no-new-privileges
+    --env TMPDIR=/tmp --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g
+    --tmpfs /var/tmp:rw,nosuid,nodev,mode=1777,size=256m)
+if [[ -t 0 && -t 1 ]]; then args+=(-it); fi
+for dir in Makefile apps boot disk docs drivers include installer kernel media net office paper scripts sdk tests third_party ui user; do
+    if [[ ! -e "$dir" || -L "$dir" ]]; then
+        echo "Geçersiz kaynak yolu $dir" >&2
+        exit 1
+    fi
+    args+=(--mount "type=bind,source=$PWD/$dir,target=/pruva/$dir,readonly")
+done
+for dir in out .work; do
+    if [[ -L "$dir" ]]; then
+        echo "Çıktı dizini sembolik bağlantı olamaz." >&2
+        exit 1
+    fi
+    mkdir -p "$dir"
+    args+=(--mount "type=bind,source=$PWD/$dir,target=/pruva/$dir")
+done
+exec docker run "${args[@]}" "$image" "$@"
