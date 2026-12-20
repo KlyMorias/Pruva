@@ -28,7 +28,7 @@ static bool parse_header(Frame *f,Response *r){
     if(r->status<200||r->status>599)return false;
     r->html=true;r->gzip=false;
     f->content_len=-1;
-    bool text=true,encoding_seen=false,type_seen=false,attachment=false,location_seen=false;
+    bool text=true,encoding_seen=false,type_seen=false,attachment=false,location_seen=false,ranged=false;
     s=line+2;
     while(s<f->bytes+f->header-2){
         line=strstr(s,"\r\n");
@@ -42,10 +42,12 @@ static bool parse_header(Frame *f,Response *r){
             if(f->content_len>=0||!*p)return false;
             int n=0;
             for(;*p;p++){
-                if(*p<'0'||*p>'9'||n>REPLY_LIMIT)return false;
+                if(*p<'0'||*p>'9'||n>(INT32_MAX-(*p-'0'))/10)return false;
                 n=n*10+(*p-'0');
             }
             f->content_len=n;
+        }else if(eq(s,"content-range")){
+            ranged=true;
         }else if(eq(s,"transfer-encoding")){
             if(f->chunked||!eq(p,"chunked"))return false;
             f->chunked=true;
@@ -63,7 +65,7 @@ static bool parse_header(Frame *f,Response *r){
             text=r->html||eq(p,"text/plain")||eq(p,"text/markdown")||eq(p,"application/json");
             const char *const suffix[][2]={{"image/jpeg",".jpg"},{"image/png",".png"},
                 {"image/bmp",".bmp"},{"audio/wav",".wav"},{"audio/x-wav",".wav"},
-                {"audio/mpeg",".mp3"},{"audio/flac",".flac"},{"audio/x-flac",".flac"},{"video/mp4",".mp4"},{"application/zip",".zip"},
+                {"audio/mpeg",".mp3"},{"audio/flac",".flac"},{"audio/x-flac",".flac"},{"video/mp4",".mp4"},{"video/x-msvideo",".avi"},{"video/avi",".avi"},{"application/zip",".zip"},
                 {"application/x-zip-compressed",".zip"},{"application/pdf",".pdf"},
                 {"text/csv",".csv"},{"text/tab-separated-values",".tsv"},{"text/plain",".txt"},
                 {"text/markdown",".md"},{"application/json",".json"}};
@@ -86,8 +88,17 @@ static bool parse_header(Frame *f,Response *r){
     if(r->status>=300&&r->status<400&&r->redirect[0])return true;
     r->redirect[0]=0;
     r->download=attachment||!text;
-    if(r->download&&(r->status<200||r->status>=300||r->status==206)){
+    if(r->download&&(r->status<200||r->status>=300||r->status==206||ranged)){
         r->error="Sunucu eksiksiz bir dosya göndermedi.";return false;
+    }
+    /* Only a complete, identity-coded 200 response with a known length
+     * may be streamed. Redirects and subresources never get a sink. */
+    if(f->offer_limit&&r->download&&r->status==200&&!r->gzip&&f->content_len>HTTP_FILE){
+        if((u32)f->content_len>f->offer_limit){
+            r->error="Dosya için 512 MiB sınırı aşıldı.";return false;
+        }
+        r->streamed=true;r->length=f->content_len;r->body=NULL;
+        return true;
     }
     if(f->content_len>f->capacity-f->header||f->content_len>(r->download?HTTP_FILE:HTTP_DOCUMENT)){
         r->error=r->download?"Dosya için 8 MiB veya bellek sınırı aşıldı.":"Bu sayfa 1 MiB sınırını aşıyor.";
@@ -149,6 +160,18 @@ static ParseResult wire(Frame *f,Response *r,bool final){
     }
     if(f->chunked)return chunks(f,r,final);
     int n=f->used-f->header;
+    if(r->streamed){
+        if(n<0||r->received<0||r->received>r->length||n>r->length-r->received||
+           (final&&n<r->length-r->received))return RESP_INVALID;
+        if(!f->consume)return RESP_OFFER;
+        if(n&&!f->consume((const u8*)f->bytes+f->header,n)){
+            r->error="Dosya diske aktarılamadı. Depolama alanını kontrol et.";
+            return RESP_INVALID;
+        }
+        r->received+=n;
+        f->used=f->header;
+        return r->received==r->length?RESP_DONE:RESP_MORE;
+    }
     if(f->content_len>=0){
         if(n<f->content_len)return final?RESP_INVALID:RESP_MORE;
         n=f->content_len;
@@ -160,7 +183,7 @@ static ParseResult wire(Frame *f,Response *r,bool final){
 
 ParseResult parse_response(Frame *f,Response *r,bool final){
     ParseResult rc=wire(f,r,final);
-    if(rc!=RESP_DONE||r->redirect[0]||r->status==204)return rc;
+    if(rc!=RESP_DONE||r->redirect[0]||r->status==204||r->streamed)return rc;
     int limit=r->download?HTTP_FILE:HTTP_DOCUMENT;
     if(!r->gzip){
         if(r->length<=limit)return RESP_DONE;

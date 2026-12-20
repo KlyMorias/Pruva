@@ -59,6 +59,8 @@ const char *sound_name(void){return "Sanal ses kartı";}
 bool web_connected(void){return false;}
 bool http_begin(const Address *a){(void)a;return false;}
 void http_pump(void){}
+void http_offer_limit(u32 bytes){(void)bytes;}
+bool http_accept(HttpConsume consume){(void)consume;return false;}
 void *http_take_file(void){return NULL;}
 void http_cancel(void){}
 static void check_filter(void){

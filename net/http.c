@@ -1,6 +1,6 @@
 #include "version.h"
 /* One cancellable HTTP/1.1 GET at a time. No ambient credentials, cookies,
- * form submissions or external subresource fetches. NIC callbacks enqueue
+ * password submissions or external subresource fetches. NIC callbacks enqueue
  * data only. The renderer never runs in a stack callback. */
 #include "http.h"
 #include "network.h"
@@ -44,7 +44,7 @@ void http_cancel(void){
     memset(iobuf,0,sizeof(iobuf));
 }
 void *http_take_file(void){
-    if(!body||response.phase!=HTTP_READY||!response.download||!response.body)return NULL;
+    if(!body||response.phase!=HTTP_READY||!response.download||response.streamed||!response.body)return NULL;
     memmove(body,response.body,response.length+1);
     char *owned=body;
     if(!page_trim(owned,response.length+1))return NULL;
@@ -162,8 +162,28 @@ bool http_begin(const Address *addr){
     else if(status!=ERR_INPROGRESS)lost=true;
     return true;
 }
+void http_offer_limit(u32 bytes){
+    if(response.phase==HTTP_RESOLVING&&bytes<=INT32_MAX)frame.offer_limit=bytes;
+}
+bool http_accept(HttpConsume consume){
+    if(response.phase!=HTTP_OFFER||!response.streamed||!consume||lost||!conn||!net.connected)return false;
+    frame.consume=consume;
+    response.phase=HTTP_WAITING;
+    start=last=millis();
+    /* The buffered prefix is consumed by the next pump, never in the
+     * confirmation callback. TCP backpressure protects a paused offer. */
+    return true;
+}
 static bool parse(bool eof){
     ParseResult rc=parse_response(&frame,&response,eof);
+    if(rc==RESP_OFFER){
+        response.phase=HTTP_OFFER;
+        start=millis();
+        int window=frame.header+sizeof queue;
+        if(window<frame.capacity&&frame.used<=window&&page_trim(body,window+1))frame.capacity=window;
+        logf_("Pusula: download offer bytes=%d\n",response.length);
+        return true;
+    }
     if(rc==RESP_DONE){
         logf_("Pusula: %s %d / %d bytes\n",response.addr.secure?"HTTPS":"HTTP",response.status,response.length);
         response.phase=HTTP_READY;
@@ -225,10 +245,17 @@ static void tls_pump(void){
 void http_pump(void){
     if(!http_loading())return;
     if(!net.connected){failure("Ağ bağlantısı kesildi.");return;}
-    if(millis()-last>12000||millis()-start>40000){
+    if(lost){failure(response.phase==HTTP_RESOLVING?"Alan adı bulunamadı.":"Sunucuyla bağlantı kurulamadı.");return;}
+    if(response.phase==HTTP_OFFER){
+        if(!response.addr.secure&&fin&&avail+(u32)(frame.used-frame.header)<(u32)response.length)
+            failure("Sunucu indirmeyi tamamlamadan bağlantıyı kapattı.");
+        else if(millis()-start>120000)failure("İndirme onayı zaman aşımına uğradı. Yeniden yükle.");
+        return;
+    }
+    if(millis()-last>(response.streamed?30000u:12000u)||millis()-start>(response.streamed?1800000u:40000u)){
         failure("Sunucu zamanında yanıt vermedi.");return;
     }
-    if(lost){failure(response.phase==HTTP_RESOLVING?"Alan adı bulunamadı.":"Sunucuyla bağlantı kurulamadı.");return;}
+    if(response.streamed&&frame.used>frame.header&&parse(false))return;
     if(response.phase==HTTP_RESOLVING){
         if(!resolved)return;
         conn=tcp_new();

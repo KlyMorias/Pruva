@@ -77,7 +77,70 @@ static void check_forms(void){
     puts("PASS GET draft, controls, encoding, query replacement, blocked forms and limits");
 }
 
+static int bytes_seen;
+static bool accept_bytes(const u8 *data,u32 n){
+    for(u32 i=0;i<n;i++)assert(data[i]==(u8)((bytes_seen+i)%251));
+    bytes_seen+=n;
+    return true;
+}
+static bool reject_bytes(const u8 *data,u32 n){
+    (void)data;(void)n;return false;
+}
+static void large_responses(void){
+    const int length=HTTP_FILE+773,limit=512*1024*1024;
+    const char *fixed="HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ";
+    for(int step=1;step<=72;step+=5){
+        Frame f={.bytes=packet,.capacity=65536,.offer_limit=limit};
+        Response r={0};
+        int size=sprintf(packet,"%s%d\r\n\r\n",fixed,length);
+        bytes_seen=0;
+        for(int i=0;i<size-1;i++){
+            f.used=i+1;
+            /* Preserve the next byte across the parser's sentinel. */
+            char next=packet[f.used];
+            assert(parse_response(&f,&r,false)==RESP_MORE);
+            packet[f.used]=next;
+        }
+        for(int i=0;i<step;i++)packet[size+i]=(char)i;
+        f.used=size+step;
+        for(int i=0;i<3;i++){
+            assert(parse_response(&f,&r,false)==RESP_OFFER);
+            assert(!r.body&&r.received==0&&bytes_seen==0&&r.length==length&&r.streamed);
+        }
+        f.consume=accept_bytes;
+        assert(parse_response(&f,&r,false)==RESP_MORE&&bytes_seen==step&&r.received==step);
+        while(r.received<length){
+            int n=min(f.capacity-f.header,length-r.received);
+            for(int i=0;i<n;i++)packet[f.header+i]=(bytes_seen+i)%251;
+            f.used+=n;
+            ParseResult rc=parse_response(&f,&r,false);
+            assert(rc==(bytes_seen==length?RESP_DONE:RESP_MORE));
+            assert(r.received==bytes_seen&&f.used==f.header);
+        }
+        assert(bytes_seen==length&&!r.body);
+    }
+    const char *bad[]={"8388610\r\nContent-Encoding: gzip","8388610\r\nTransfer-Encoding: chunked",
+        "8388610\r\nContent-Range: bytes 0-1/999","536870913","2147483648","999999999999999999",
+        "8388610\r\nContent-Length: 8388610"};
+    for(int i=0;i<COUNT(bad);i++){
+        Frame f={.bytes=packet,.capacity=65536,.offer_limit=limit};
+        Response r={0};
+        f.used=sprintf(packet,"%s%s\r\n\r\n",fixed,bad[i]);
+        assert(parse_response(&f,&r,false)==RESP_INVALID&&!r.streamed);
+    }
+    for(int test=0;test<3;test++){
+        Frame f={.bytes=packet,.capacity=65536,.offer_limit=limit};
+        Response r={0};
+        f.used=sprintf(packet,"%s%d\r\n\r\nab",fixed,limit);
+        assert(parse_response(&f,&r,false)==RESP_OFFER&&r.length==limit);
+        f.consume=reject_bytes;
+        if(test==2)r.received=r.length-1;
+        assert(parse_response(&f,&r,test==1)==RESP_INVALID);
+    }
+    puts("PASS large fixed-length responses, consent, fragmented payloads, size limits, partial replies and sink abort");
+}
 int main(void){
+    large_responses();
     check_forms();
     EthernetConfig config={0};
     char fields[4][16]={"10.0.2.15","255.255.255.0","10.0.2.2","10.0.2.3"};
