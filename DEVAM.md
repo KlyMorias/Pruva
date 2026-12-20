@@ -32,10 +32,11 @@ git log --all --oneline --decorate --graph -12
 | `vm-2026.12-03` | Profil doğrulaması, kullanılabilir alan ve onaylı düzenleme |
 | `vm-2026.12-04` | Pusula’da onaylı, doğrudan diske büyük dosya indirme |
 | `vm-2026.12-05` | USB giriş kuyrukları, zamanlama ve klavye yük sınaması |
+| `vm-2026.12-06` | Altı bağımsız web bağlantısı ve duraklatılabilen indirmeler |
 
-`work/4kn`, `work/dev-env`, `work/storage-care`, `work/downloads` ve `work/input-queue` dalları ana dala alındı. Eski `9a563c7` taslağını ve önceki devir paketindeki 4Kn yamasını tekrar uygulama. Sonraki çalışmalara güncel `origin/main` üzerinden başla. Varsa henüz birleşmemiş dalları kontrol et.
+`work/4kn`, `work/dev-env`, `work/storage-care`, `work/downloads`, `work/input-queue` ve `work/web-tabs` dalları ana dala alındı. Eski `9a563c7` taslağını ve önceki devir paketindeki 4Kn yamasını tekrar uygulama. Sonraki çalışmalara güncel `origin/main` üzerinden başla. Varsa henüz birleşmemiş dalları kontrol et.
 
-**Sıradaki iş** gerçek PC uyumluluğunu, veri güvenliğini ve günlük kullanımı geliştir. Pusula’da indirme sürerken diğer sekmelerden bağımsız ağ istekleri yapılmasını sağla. İndirme onayı ve iptali yalnızca ilgili sekmeye ait olsun. HTTP ve geçici sertifikalı HTTPS ile doğrula. [Derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Çalışırken düzenli kayıt noktaları oluştur, çalışmayan taslakları ayrı bir dalda tut ve bu dosyayı güncel bırak. Yeni kayıtları yetkili özel depoya gönderip uzak dalın aynı commit’te olduğunu doğrula. Çevrimdışı kopya için temiz ana dalda `tools/devir` çalıştır.
+**Sıradaki iş** gerçek PC uyumluluğunu, veri güvenliğini ve günlük kullanımı geliştir. Yeni bir hesapta derleme ve testleri tek komutla tekrarlamak için denetim aracını tamamla. Her deneme için ayrı bir sanal disk alanı oluştur ve geçen, kalan ve yarım kalan işlemleri ayır. Ardından donanım uyumluluğu ile arayüzün akıcılığına odaklan. [Derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Çalışırken düzenli kayıt noktaları oluştur, çalışmayan taslakları ayrı bir dalda tut ve bu dosyayı güncel bırak. Yeni kayıtları yetkili özel depoya gönderip uzak dalın aynı commit’te olduğunu doğrula. Çevrimdışı kopya için temiz ana dalda `tools/devir` çalıştır.
 
 ## Ürün öncelikleri
 
@@ -58,6 +59,8 @@ Depolama yöneticisi için `make check-packing` 7.000 yerleşimi ve 148.081 kopy
 Pusula büyük indirme denemeleri HTTP ile ve ayrı test sertifikası kullanan HTTPS ile geçti. 9 MiB + 317 baytlık örnek dosya kalıcı diskte soğuk UEFI açılışından sonra birebir eşleşti. Kaydetmeden vazgeçmek diskin hiçbir baytını değiştirmedi. Onay sonrası durdurulan veya yarım kalan indirmeler klasöre eklenmedi. Yeni dağıtım için yerel test kökü barındıran `.work/local-ca` altındakileri kullanma.
 
 `make check-hid` 5.000 USB zamanlamasını ve 24.000 hatalı veya değiştirilmiş HID girdisini denetledi. `tests/keyburst.py --all` ile xHCI, EHCI, OHCI ve UHCI için PS/2 kapalı BIOS ve UEFI kurulumlarında 267 karakter, dışa aktarılan dosyalarda 309 baytla tam olarak eşleşti. `tests/classic.py` ve `tests/companion.py` klavye ve işaretçi değişimlerini, USB hız geçişlerini ve salt okunur dosya erişimini denetledi. `tests/hotplug.py` 21 sökme işlemini tamamladı. Sınanan değerler sanal makinelere aittir.
+
+Pusula sekmeleri için `tests/channels.py` ve `tests/channels.py --trusted` altı bağlantı, sekme kapatma ve yeniden kullanma, sırasız yanıt, iki açık bağlantıda ağ kesilmesiyle geçti. `tests/downloads.py` ile HTTP ve ayrı test kökünde HTTPS indirmeleri duraklatıldı. Beklerken diğer sekme açıldı, diskin SHA-256 değeri sabit kaldı. Sürdürme ikinci istek üretmedi. İndirme sonrasında soğuk UEFI açılışında 9.437.501 baytın özeti doğrulandı. `tests/tabs.py`, `tests/forms.py`, `tests/webimages.py`, `make check layouts check-volume` geçti.
 
 ## Sınırlar
 
