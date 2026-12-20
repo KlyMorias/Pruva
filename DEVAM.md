@@ -1,49 +1,52 @@
-# Pruva'yı başka bir hesapta sürdürme
+# Pruva'yı yeni bir sohbetten devral
 
-**20 Aralık 2026 · İlk devir noktası**
-Bu dosya, projeyi eski sohbet geçmişi olmadan devralabilmen için hazırlanmıştır. Kodu değiştirmeden önce `git status --short --branch`, `git branch -a` ve `git log -5 --oneline --decorate` ile bulunduğun sürümü kontrol et. Daha yeni bir devir notu varsa onu esas al.
+**20 Aralık 2026 · Son kayıt noktaları GitHub'dadır.** Bu dosya önceki sohbet geçmişine ihtiyaç duymadan çalışmaya devam edebilmek içindir.
 
-## Yeni sohbet için hazır mesaj
+## Yeni sohbete yazılacak mesaj
 
-> Bu depodaki Pruva projesini devral. Önce DEVAM.md, README.md ve docs/GELISTIRME.md dosyalarını ve son commit’leri oku. Mevcut çalışmayı kaybetmeden kaldığı yerden devam et. Linux tabanlı olmayacak. İşlevselliğe öncelik ver. Türkçe masaüstünü profesyonel tut, cam efektlerini ve dört simge görünümünü koru. Testleri kendin QEMU’da yap. Fiziksel diske yazma. Çalışan ana dalı koru. Başarılı değişiklikleri ve VM sonuçlarını DEVAM.md ile birlikte Git’e kaydet.
+> Pruva’yı devral. Önce DEVAM.md dosyasını ve son commit’leri oku. Çalışan ana dalı koruyarak kaldığın yerden devam et. Testleri kendin QEMU’da yap.
 
-## Hangi sürüm?
+## Nereden başlamalı?
 
-- `main`, son doğrulanan 512 baytlık dahili disk düzenine ait kaynakları içerir. İlk kaynak commit’i `580ac6f`. Aynı kaynaklar ve devir belgesi `vm-2026.12-01` etiketiyle saklanır.
-- `work/4kn`, başlanmış fakat henüz bütünleştirilmemiş dahili 4Kn çalışmasıdır. **İlk devir noktasında bu dalın derlenmesi beklenmiyor.** Ana dalın veya sonradan eklenmiş değişikliklerin üzerine yazma.
-- Tam Git aktarımında `git branch -a` ile uzak dalı gör. Gerekiyorsa `git switch --track origin/work/4kn` ile yerel dal oluştur. Dal zaten yerelse `git switch work/4kn` yeterlidir.
-- Ham ZIP kullanılıyorsa `Pruva/` dizini ana kaynakları, `4kn.patch` dosyası ayrı dal farkını içerir. Git geçmişi için paketteki `Pruva.bundle` tercih edilir. Yama ve dal aynı değişikliği taşır. İkisini art arda uygulama.
+1. GitHub hesabının `KlyMorias/Pruva` özel deposuna eriştiğini doğrula. Yeni Codex çalışma alanında bu depoyu seç. Sadece bir bağlantıyı yapıştırmak özel depoya erişim vermez.
+2. Durumu denetle. Yerel değişiklikleri silme veya başka bir hesabın yeni çalışmasının üzerine yazma.
 
-## Amaç ve öncelikler
-
-Kendi çekirdeği üzerinde açılan, son kullanıcıya dönük bir x86-64 işletim sistemi. Türkçe iletişim kur. Hedef gerçek PC desteği, doğrulama ortamı ise sanal makine. Kullanıcının deneme yapması gerekmiyor. Kurulum, dosya güvenliği, sürücüler, uygulama işlevleri ve soğuk açılış öncelikli. Cam efektleri, okunaklı pencere düzeni ve siyah, beyaz, renkli, şeffaf simge seçenekleri korunmalı. Yeni masaüstü geliştirmelerinde küçük ekran ve yüksek ölçek testlerini tekrar et.
-
-## İlk devam işi
-
-1. `main` üzerinde temiz bir derleme al. [Komutlar ve bağımlılıklar](docs/GELISTIRME.md) ile sanal SATA kurulumunu ve yeniden açılışı doğrula. Üretilen dosyaları veya oturuma özel yolları depoya ekleme.
-2. `work/4kn` ile ana dalın farkını incele. `include/format.h` içinde DiskPlan ve `disk/format.c` içinde GPT, FAT32 ve FAT16 geometrisi başlatıldı. `include/storage.h` ile `scripts/image.c` da değişti. Diğer çağrılar ve sürücüler henüz taşınmadı.
-3. Ortak adres birimini 512 bayt tut. Dahili 4096 baytlık aygıtta her fiziksel istek sekiz birime hizalanmalı. Kısmi yazma komşu verileri korumalı. Önce RAM hedefi ve hata enjeksiyonuyla sınayıp sonra NVMe ve VirtIO ile QEMU’da doğrula. 4Kn için UEFI, en az 384 MiB disk ve 272 MiB FAT32 ESP planlandı. BIOS ve 512n/512e disk düzenini değiştirme.
-4. `disk/storage.c`, `disk/install.c`, `disk/service.c`, `disk/fs.c`, `disk/store.c`, `disk/exchange.c`, kurulum ve aktarım arayüzlerindeki sabit sektör sayılarını denetle. Özellikle EFI yükleyicisi ile lisans dosyasını ayrı kümelere hizala. İki sistem kopyasını, profil sınırlarını, yedek GPT’yi, FAT kopyalarını ve kısmi yazma sonrası verileri doğrula.
-5. En son `tests/volume.c` ve yeni 4Kn VM senaryolarıyla kesinti, dolu disk reddi, onarım, profil ve dışa aktarma denetimleri ekle. `tests/blocks.py --vm` ve `tests/exfat.py --native4k` harici, salt okunur aygıtlar içindir. Dahili disk kurulumunun kanıtı sayılmaz.
-6. Dağıtım öncesinde `docs/BASLA.TXT` içindeki eski önizleme başlığını ve kullanım kılavuzunu güncelle. Geniş test kümesini çalıştır, ISO, USB görüntüsü, VM paketi, SHA-256 listesi ve bilinen sınırlamaları hazırla.
-
-## Son doğrulama
-
-Kaynaklar ayrı dizinde sıfırdan derlendi. İki derlemenin ISO ve IMG dosyaları eşleşti. Bu özet bu kaynak commit’ine aittir. Farklı araç sürümleri farklı ikili çıktı üretebilir.
-
-| Denetim | Sonuç |
-| --- | --- |
-| `make check check-hid` | Web yanıtı, formlar, USB raporları ve 24.000 değiştirilmiş HID girdisi geçti |
-| `python3 tests/media.py` | İki GPT, FAT16, FAT32, El Torito ve bozuk çekirdeğin BIOS ve UEFI’de reddi geçti |
-| `python3 tests/machine.py` | ISO ve IMG ile BIOS ve UEFI açılışları geçti |
-| `python3 tests/install.py sata` | Boş 128 MiB sanal SATA diske kurulum, ISO olmadan açılış ve PruvaFS bağlama geçti |
-| `python3 tests/forms.py` | Yerel HTTP üzerinden Türkçe arama, onay, iptal ve geri dönüş geçti |
-
-~~~text
-f6a9039994de191e6a5d2f4308f579c14d3e021947773167b52d707e25ff29e4  out/Pruva.iso
-dc44f8f437869a61b598a7f257c35b3eceaa39b1a719a647e5f8c6d530d8dce7  out/Pruva.img
+~~~sh
+git status --short --branch
+git remote -v
+git fetch origin --tags
+git branch -avv
+git log --all --oneline --decorate --graph -12
 ~~~
 
-## Çalışma sınırları
+3. Çevrimdışı Git paketi kullanılıyorsa `git clone --branch main Pruva.bundle Pruva-Git` ile aç. Paketin `origin` kaynağı yerel dosyadır. Güncel GitHub dallarına erişebiliyorsan onları ayrıca kontrol et. Özel anahtar, parola veya erişim belirtecini kullanıcıdan isteme.
+4. Depoda bekleyen dallar varsa her birinin son commit'inin ana dalda bulunup bulunmadığını `git branch -r --merged origin/main` ile kontrol et. Eski bir yama veya aynı değişiklikleri tekrar uygulama.
 
-Gerçek donanım denenmedi. Sistem üretim güvenliği için denetlenmedi. UEFI uygulaması imzasız. Harici USB dosya aktarımı salt okunur, PRUVAPAY alanı şifresizdir. Ağ ve multimedya desteği biçim ve sürücüyle sınırlıdır. Ana dalı güncellemeden önce test sonuçlarını, değişen dosya biçimlerini ve yarım kalan işleri bu dosyada güncelle. Yeni hesap eski sohbetin mesajlarına, bulut bilgisayarına veya özel yetkilerine otomatik erişmez.
+## Aktarım durumu
+
+| Konum | Durum |
+| --- | --- |
+| `main` | Doğrulanmış başlangıç sürümü ve oturumlar arası aktarım bilgileri |
+| `vm-2026.12-01` | İlk korunan sürüm. Kod `580ac6f`, kılavuzla birlikte `5460b86` |
+| `work/4kn` | `c401c50` ile dahili 4Kn desteği çalışıyor. `9a563c7` önceki, eksik taslak. Doğrudan son commit'i kullan. |
+| `work/dev-env` | `5e75ee1` ile Docker tabanlı derleme ve QEMU çalıştırıcısı. Başlangıçta `tools/dev --help` çalıştır. |
+
+**Sıradaki iş** son iki dalın doğrulamalarını bitirip ana dala birlikte almak. Ana dalda yer alanları tekrar birleştirme. Değişiklik öncesi ve sonrası [derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Ardından gerçek PC uyumluluğu, veri güvenliği, günlük işlevler ve masaüstü kalitesini geliştirmeye devam et. Oturumu kapatmadan önce bu dosyadaki durumu güncelle, çalışmayı Git’e işle ve yetkili özel depodaki dalı doğrula. Çalışmayan taslakları ayrı bir dalda tut.
+
+## Ürün öncelikleri
+
+- Türkçe iletişim kur. Pruva özgün, x86-64, kendi başına açılan bir işletim sistemi olacak. Linux tabanına geçme. Ana makine ve Docker, geliştirme araçlarını sağlar.
+- İşlevselliğe öncelik ver. Kullanıcıdan test yapmasını bekleme. Kurulum, dosya güvenliği, soğuk açılış, kurtarma, sürücüler ve uygulamalar öncelikli.
+- Profesyonel masaüstü, cam yüzeyler, koyu ve açık görünüm, siyah, beyaz, renkli ve şeffaf simge seçenekleri korunmalı. Küçük ekranda ve yüksek ölçekte de yerleşimi sınamayı unutma.
+- Testler geçici sanal diskler üzerinde yapılır. Fiziksel diske yazma. Gerçek PC'lerde denenmiş veya üretim güvenliği onaylanmış gibi sunma.
+- Genel dağıtımdan önce `docs/BASLA.TXT`, yerleşik kılavuz ve sürüm notlarını güncelle. ISO, USB görüntüsü, hazır VM, kaynaklar, test matrisi ve SHA-256 listesini hazırlayıp doğrula.
+
+## Kanıtlanmış durum
+
+İlk kaynak commit’i GitHub’dan ve taşınabilir yedekten ayrı ayrı açıldı. Aynı araçlarla oluşturulan ISO ve IMG dosyaları birebir eşleşti. `make check check-hid check-volume` ve `tests/media.py` geçti. `tests/machine.py` ISO ve IMG ile BIOS ve UEFI’yi açtı. `tests/install.py sata` ve `tests/install.py nvme` geçici diske kurulum ve kurulum medyası olmadan açılışı doğruladı. `tests/forms.py` Türkçe arama, onay ve iptali yerel HTTP servisine karşı sınadı.
+
+`work/4kn` üzerinde `make check-volume check-blocks check-exfat layouts` ile `python3 tests/native_disk.py` geçti. NVMe ve VirtIO diskler gerçek 4096 baytlık mantıksal sektör bildirdi. 384 MiB sanal hedefte FAT32 EFI bölümü 272 MiB. İki GPT, FAT16 paylaşımı, Türkçe adlarla üç dışa aktarma, yedek sistemden açılış, açık onaylı onarım ve onarım sonrasında tüm diskin birebir SHA-256 eşleşmesi doğrulandı. Dört profil ve hata enjeksiyonu RAM diskte sınandı. `tests/blocks.py --vm` ile `tests/exfat.py --native4k` harici salt okunur aygıtlara yöneliktir.
+
+## Sınırlar
+
+UEFI uygulaması imzasızdır. Harici USB dosya sistemi desteği salt okunur. PRUVAPAY alanı şifresizdir. Bazı yerleşik uygulamalar ve sürücüler çekirdek yetkisiyle çalışır. Pusula JavaScript çalıştırmaz. Donanım ve dosya biçimi desteğini doğrulanan senaryolarla sınırla. Farklı hesaplar arasında çalışma dizini, sohbet ve çalışan süreçler otomatik taşınmaz.
