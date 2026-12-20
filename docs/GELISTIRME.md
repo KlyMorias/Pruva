@@ -66,6 +66,8 @@ python3 tests/native_disk.py
 python3 tests/care.py sata nvme4k
 python3 tests/downloads.py
 python3 tests/downloads.py --trusted
+python3 tests/channels.py
+python3 tests/channels.py --trusted
 python3 tests/hid_vm.py --all
 python3 tests/keyburst.py --all
 python3 tests/classic.py
@@ -87,7 +89,13 @@ python3 tests/recorder.py
 
 Küçük dosyalar bellekte hazırlanır. Kurulu bir PruvaStore profili varken, kimlik kodlamalı HTTP 200 yanıtının Content-Length değeri 8 MiB üzerinde ve en çok 512 MiB ise Pusula aynı istekte onay bekler. Ctrl + S ile adı seçip onayla. Bekleme süresi iki dakikadır. Diskte yeterli kesintisiz alan olmalıdır. Çalıştırılabilir içerik otomatik olarak açılmaz. Parçalı HTTP kodlaması veya gzip kullanılan dosyalar için 8 MiB sınırı geçerlidir. İptal edilen dosyalar listede görünmez. Daha önce yazılan ve artık ayrılmamış disk bloklarının fiziksel olarak silinmesi garanti edilmez.
 
-`tests/downloads.py` yerel bir sunucu kullanır. `--trusted` yalnızca geçici bir kopyaya ayrı bir test kökü ekler. Bu seçenek Python cryptography gerektirir. Üretilen sertifikaları, test medyasını veya özel anahtarı paylaşma. Günlük dağıtım için varsayılan `out/` çıktısını kullan.
+Altı sekme kendi DNS, TCP ve gerekiyorsa TLS durumlarını taşır. Bir sekmede bekleyen indirme onayı diğer sayfaların gelmesini engellemez. Sekme kapatıldığında yalnızca onun isteği iptal edilir. Aynı anda bir büyük dosya diske aktarılabilir. Bir başka büyük dosya için sunucunun açık tuttuğu bağlantıda, onay süresi dolana kadar beklenebilir.
+
+Adres alanı seçili değilken Boşluk, indirmeyi geçici olarak duraklatır veya sürdürür. Tek bir GET isteğinin TCP penceresi kullanılır. Ayrı bir Range isteği yapılmaz. Duraklatma sınırı iki dakika, aktarımın toplam üst sınırı otuz dakikadır. Sunucu bağlantıyı keserse dosyayı tekrar başlatmak gerekir. İndirme sekmesinde Esc, sekmenin kapatılması veya başka bir adrese gidilmesi o sekmedeki aktarımı iptal eder.
+
+`tests/channels.py` önce altı eşzamanlı bağlantıyı bekletir, birini kapatıp yerine başka bir sekme açar, kalan yanıtları farklı sırada bitirir ve ağ kesintisi uygular. `tests/downloads.py` başka bir indirme teklifini kapatmayı, duraklatma sırasında tüm diskin sabit kaldığını, başka sayfa okumayı ve yeniden açılıştan sonra dosyanın SHA-256 özetini denetler.
+
+Her iki test de yerel bir sunucu kullanır. `--trusted` yalnızca geçici bir kopyaya ayrı bir test kökü ekler. Bu seçenek Python cryptography gerektirir. Üretilen sertifikaları, test medyasını veya özel anahtarı paylaşma. Günlük dağıtım için varsayılan `out/` çıktısını kullan.
 
 ### PruvaFS denetimi
 

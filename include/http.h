@@ -14,7 +14,7 @@ typedef enum { HTTP_IDLE,HTTP_RESOLVING,HTTP_CONNECTING,HTTP_TLS,HTTP_WAITING,HT
 typedef struct {
     Phase phase;
     Address addr;
-    bool html,gzip,download,streamed;
+    bool html,gzip,download,streamed,paused;
     char suffix[6];
     int status,length,received;
     const char *error;
@@ -30,6 +30,7 @@ Http *http_begin(const Address *addr,u32 offer_limit);
 const Response *http_poll(Http *h);
 void *http_take_file(Http *h);
 bool http_accept(Http *h,HttpConsume consume);
+bool http_pause(Http *h,bool paused);
 void http_cancel(Http **owner);
 void http_disconnect(void);
 /* Parsing is isolated from TCP so framing can be tested without a NIC. */

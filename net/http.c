@@ -21,7 +21,7 @@ struct Http {
     int sent,want;
     u64 token;
     struct tcp_pcb *conn;
-    u64 start,last;
+    u64 start,last,hold;
     bool lost,fin,connected,resolved;
     ip_addr_t server;
     u8 queue[65536];
@@ -66,7 +66,7 @@ void *http_take_file(Http *h){
     return owned;
 }
 static void failure(Http *h,const char *error){
-    h->response.error=error;
+    h->response.error=error;h->response.paused=false;
     h->response.phase=HTTP_ERROR;
     logf_("Pusula: %s\n",error);
     drop(h,true);
@@ -196,6 +196,22 @@ bool http_accept(Http *h,HttpConsume consume){
      * confirmation callback. TCP backpressure protects a paused offer. */
     return true;
 }
+/* Pause the existing socket without Range retries or a second GET. The
+ * receive window fills naturally and no bytes reach the writer on hold. */
+bool http_pause(Http *h,bool paused){
+    if(!h||h->response.phase!=HTTP_WAITING||!h->response.streamed||
+       !h->frame.consume||!net.connected||h->lost||!h->conn)return false;
+    if(h->response.paused==paused)return true;
+    u64 t=millis();
+    if(paused)h->hold=t;
+    else{
+        if(t-h->hold>=120000)return false;
+        h->last=t;
+    }
+    h->response.paused=paused;
+    logf_("Pusula: transfer %s received=%d\n",paused?"paused":"resumed",h->response.received);
+    return true;
+}
 static bool parse(Http *h,bool eof){
     ParseResult rc=parse_response(&h->frame,&h->response,eof);
     if(rc==RESP_OFFER){
@@ -272,6 +288,11 @@ static void pump(Http *h){
         if(!h->response.addr.secure&&h->fin&&h->avail+(u32)(h->frame.used-h->frame.header)<(u32)h->response.length)
             failure(h,"Sunucu indirmeyi tamamlamadan bağlantıyı kapattı.");
         else if(millis()-h->start>120000)failure(h,"İndirme onayı zaman aşımına uğradı. Yeniden yükle.");
+        return;
+    }
+    if(h->response.paused){
+        if(millis()-h->hold>=120000||millis()-h->start>1800000)
+            failure(h,"Duraklatma süresi doldu. İndirmeyi yeniden başlat.");
         return;
     }
     if(millis()-h->last>(h->response.streamed?30000u:12000u)||millis()-h->start>(h->response.streamed?1800000u:40000u)){

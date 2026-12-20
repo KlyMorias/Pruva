@@ -16,7 +16,8 @@ typedef struct {
     bool control_all;
     char draft[URL_SIZE];
     char field[URL_SIZE],history[16][URL_SIZE],query[88],filename[FS_NAME];
-    u32 saved_version;
+    u32 saved_version,rate,progress_bytes;
+    u64 progress_sample;
     Search match;
     const char *problem;
     Http *request;
@@ -33,6 +34,7 @@ void web_add(const char *url);
 void web_select(int index);
 void web_remove(int index);
 void web_keep_file(void);
+void web_pause_file(void);
 void web_pictures(void);
 int web_index(void);
 static inline bool loading(const WebTab *t){return t->queued||(t->reply.phase>HTTP_IDLE&&t->reply.phase<HTTP_READY);}

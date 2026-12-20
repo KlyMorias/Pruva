@@ -260,7 +260,8 @@ static bool store_file(int index,const char *value){
         }
         saving=tab;
         COPY(tab->filename,value);
-        tab->reply.phase=HTTP_WAITING;progress_shown=now;
+        tab->reply.phase=HTTP_WAITING;progress_shown=tab->progress_sample=now;
+        tab->rate=tab->progress_bytes=0;
         dirty=true;return true;
     }
     if(!tab->file){modal_error("Dosya artık kullanılamıyor.");return false;}
@@ -278,8 +279,20 @@ static bool store_file(int index,const char *value){
     saved(tab,id);
     return true;
 }
+void web_pause_file(void){
+    if(!tab||tab!=saving||tab->reply.phase!=HTTP_WAITING)return;
+    bool paused=!tab->reply.paused;
+    if(!http_pause(tab->request,paused))return;
+    tab->reply.paused=paused;
+    tab->progress_sample=now;
+    tab->progress_bytes=tab->reply.received;
+    tab->rate=0;dirty=true;
+}
 void web_keep_file(void){
     if(!tab->file&&tab->reply.phase!=HTTP_OFFER)return;
+    if(tab->reply.streamed&&transfer_busy()){
+        toast(S_INFO,"Önce devam eden dosya aktarımını bitir.");return;
+    }
     const char *info=tab->reply.addr.secure?"Yeni bir kopya eklenecek. Mevcut dosyaların üzerine yazılmaz.":
         "Kaynak şifresiz HTTP kullanıyor. Yalnızca güvendiğin dosyaları kaydet.";
     prompt("Dosyayı kaydet",info,tab->filename,"Kaydet",web_index(),store_file);
@@ -332,7 +345,12 @@ static void poll_tab(WebTab *t){
         }
     }else if(r->streamed){
         t->reply.received=r->received;
-        if(now-progress_shown>=100){progress_shown=now;dirty=true;}
+        if(!r->paused&&now-t->progress_sample>=750){
+            u64 ms=now-t->progress_sample;
+            t->rate=(u32)(((u64)r->received-t->progress_bytes)*1000/ms);
+            t->progress_bytes=r->received;t->progress_sample=now;
+        }
+        if(!r->paused&&now-progress_shown>=150){progress_shown=now;dirty=true;}
     }else if(r->phase!=t->reply.phase){t->reply.phase=r->phase;dirty=true;}
 }
 void web_tick(void){

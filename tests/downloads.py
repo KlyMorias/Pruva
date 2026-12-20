@@ -47,6 +47,8 @@ class Downloads(Site):
             limit = len(DATA) if self.path == '/kiyi.bin' else 512 * 1024 + 5
             for pos in range(713, limit, 8191):
                 self.wfile.write(DATA[pos:min(pos+8191, limit)])
+                if self.path == '/kiyi.bin' and pos >= 128 * 1024:
+                    self.server.offered_more.set()
             self.wfile.flush()
             if self.path == '/dur.bin':
                 self.server.release_stop.wait(45)
@@ -100,6 +102,7 @@ def exercise(folder, trusted=False):
     with serve(folder if trusted else None, Downloads) as server:
         server.send_more = threading.Event()
         server.release_stop = threading.Event()
+        server.offered_more = threading.Event()
         with Desk(label + '-decline', source=None, disk=disk, chipset='q35', net=True, extra=nic) as v:
             v.ready()
             v.wait('Network: DHCP ', 12)
@@ -125,6 +128,16 @@ def exercise(folder, trusted=False):
             v.wait('transfer first block verified', 20, old)
             read_in_other_tab(v, server, scheme, 'indir')
             assert not server.release_stop.is_set()
+            # A second offer may wait on its own socket. Closing it must
+            # not cancel the first tab's partially written transaction.
+            v.key('ctrl-t', .38)
+            other = begin(v, server, scheme, 'diger')
+            v.key('ctrl-s', .42)
+            v.clean_shot('busy')
+            v.key('ctrl-w', .4)
+            v.wait('Pusula: tab=1 count=1', 6, other)
+            assert 'transfer started' not in v.read()[other:]
+            assert 'transfer cancelled' not in v.read()[other:]
             v.clean_shot('cancel')
             v.key('esc', .45)
             v.wait('transfer cancelled', 7, old)
@@ -139,9 +152,19 @@ def exercise(folder, trusted=False):
             v.key('ctrl-s', .4)
             v.key('ret', .27)
             v.wait('Pusula: transfer started', 8, old)
-            read_in_other_tab(v, server, scheme, 'oku')
-            assert not server.send_more.is_set()
+            v.key('spc', .3)
+            paused = v.wait('Pusula: transfer paused received=', 6, old)
+            received = paused.split('transfer paused received=')[1].splitlines()[0]
+            v.clean_shot('paused')
+            before = digest(disk)
             server.send_more.set()
+            assert server.offered_more.wait(5)
+            read_in_other_tab(v, server, scheme, 'oku')
+            assert digest(disk) == before, 'disk changed during pause'
+            assert 'transfer first block verified' not in v.read()[old:]
+            v.key('spc', .35)
+            v.wait('Pusula: transfer resumed received=' + received, 7, old)
+            print('PASS', scheme, 'held stream, second offer, other tab, no writes while paused', flush=True)
             v.wait('transfer first block verified', 20, old)
             v.clean_shot('progress')
             v.key('ctrl-t', .38)
@@ -152,7 +175,7 @@ def exercise(folder, trusted=False):
             v.clean_shot('saved')
             assert 'PANIC' not in v.read()
         assert server.paths == [
-            '/hayir.bin', '/onay', '/dur.bin', '/indir', '/yarim.bin', '/kiyi.bin', '/oku'
+            '/hayir.bin', '/onay', '/dur.bin', '/indir', '/diger.bin', '/yarim.bin', '/kiyi.bin', '/oku'
         ], server.paths
     with Desk(label + '-cold', source=None, disk=disk, chipset='q35', efi=True) as v:
         v.ready()

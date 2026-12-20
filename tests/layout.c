@@ -58,6 +58,7 @@ const char *sound_name(void){return "Sanal ses kartı";}
 bool web_connected(void){return false;}
 Http *http_begin(const Address *a,u32 limit){(void)a;(void)limit;return NULL;}
 const Response *http_poll(Http *h){(void)h;return NULL;}
+bool http_pause(Http *h,bool paused){(void)h;(void)paused;return false;}
 bool http_accept(Http *h,HttpConsume consume){(void)h;(void)consume;return false;}
 void *http_take_file(Http *h){(void)h;return NULL;}
 void http_cancel(Http **owner){*owner=NULL;}
@@ -185,6 +186,12 @@ int main(int argc,char **argv){
             render(86);test_key(KEY_TAB,0);assert(tab->control==2);
             test_key(KEY_ENTER,0);render(87);assert(*tab->draft);
             test_key(KEY_ESC,0);render(88);assert(!*tab->draft);
+            tab->reply.streamed=true;tab->reply.download=true;
+            tab->reply.phase=HTTP_OFFER;tab->reply.length=512*1024*1024;
+            COPY(tab->filename,"Yolculuk-defteri-uzun-bir-belge-ismi.bin");render(89);
+            tab->reply.phase=HTTP_WAITING;tab->reply.received=265719593;tab->rate=4928513;render(90);
+            tab->reply.paused=true;render(91);
+            tab->reply.phase=HTTP_READY;tab->reply.paused=false;render(92);
         }
         if(i==APP_WRITER){
             assert(draft()&&rich_valid(article()));

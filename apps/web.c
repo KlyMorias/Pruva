@@ -1,6 +1,7 @@
 #include "pusula.h"
+#include "exchange.h"
 enum { BACK=1,FORWARD,HOME,RELOAD,ADDRESS,GO,SAVE,STAR,LINK,PICK,HELP,REMOVE,SCROLL,
-       TAB_SELECT,TAB_CLOSE,TAB_PLUS,FIND,FIND_UP,FIND_DOWN,FIND_END,KEEP,SHOW_FILE,ETHERNET,PICTURES };
+       TAB_SELECT,TAB_CLOSE,TAB_PLUS,FIND,FIND_UP,FIND_DOWN,FIND_END,KEEP,SHOW_FILE,ETHERNET,PICTURES,PAUSE_DOWNLOAD };
 static const int fonts[]={R16,B16,B20,B28};
 static void history_go(int dir){
     if(tab->index_now+dir>=0&&tab->index_now+dir<tab->count){
@@ -209,7 +210,7 @@ static void tab_strip(Rect r){
         bool selected=v==tab;
         Rect chip=box(r.x+10+i*step,r.y+6,step-4,32);
         if(selected||is_hot(TAB_SELECT,i))rounded(chip,15,selected?th.card:th.hover,245);
-        int image=v->problem||v->reply.phase==HTTP_ERROR?S_WARNING:v->reply.streamed?S_DOWNLOAD:loading(v)?S_REFRESH:v->file?S_DOWNLOAD:
+        int image=v->problem||v->reply.phase==HTTP_ERROR?S_WARNING:v->reply.paused?S_PAUSE:v->reply.streamed?(v->saved>=0?S_CHECK:S_DOWNLOAD):loading(v)?S_REFRESH:v->file?S_DOWNLOAD:
                   v->reply.phase==HTTP_IDLE?S_HOME:v->reply.addr.secure?S_LOCK:S_GLOBE;
         int left=chip.x+10;
         if(step>=126){
@@ -219,6 +220,12 @@ static void tab_strip(Rect r){
         const char *title=(v->file||v->reply.streamed)&&*v->filename?v->filename:v->page&&*v->page->title?v->page->title:
                           *v->reply.addr.host?v->reply.addr.host:"Yeni sekme";
         trunc_text(left,cy(chip),right(chip)-left-31,selected?B13:M13,selected?th.ink:th.subtle,title);
+        if(v->reply.streamed&&v->reply.phase==HTTP_WAITING&&v->reply.length){
+            int w=chip.w-28;
+            int progress=clamp((u64)w*v->reply.received/v->reply.length,1,w);
+            fill(box(chip.x+14,bottom(chip)-2,w,2),th.line,175);
+            fill(box(chip.x+14,bottom(chip)-2,progress,2),v->reply.paused?th.subtle:th.accent,255);
+        }
         hit(chip,TAB_SELECT,i);
         tool(box(right(chip)-29,chip.y+3,26,26),TAB_CLOSE,i,S_CLOSE,"Sekmeyi kapat · Ctrl + W",false);
     }
@@ -278,15 +285,16 @@ static void direct_download(Rect r){
     bool saved=id>=FS_FIRST&&node(id)&&file_revision[id]==tab->saved_version&&!fs_child(FS_TRASH,id);
     bool offer=d->phase==HTTP_OFFER,done=d->phase==HTTP_READY;
     bool pending=saved&&tab->save_pending&&fs_failed;
+    bool busy=offer&&transfer_busy();
     int w=min(538,r.w-36),h=min(252,r.h-20);
     Rect b=box(cx(r)-w/2,cy(r)-h/2,w,h);
     int x=b.x+25,y=b.y+24,edge=right(b)-25,by=bottom(b)-63;
     rounded(b,23,th.surface,240);border(b,23,th.line,196);
     app_icon(saved?I_FOLDER:I_DOC,x,y,53);
-    const char *title=pending?"Disk kaydı bekliyor":offer?"Büyük dosya":done?(saved?"İndirme tamamlandı":"Dosya taşındı veya silindi"):"İndiriliyor";
-    text(x+70,y+13,B21,th.ink,title);
+    const char *title=pending?"Disk kaydı bekliyor":offer?"Büyük dosya":done?(saved?"İndirme tamamlandı":"Dosya taşındı veya silindi"):d->paused?"Duraklatıldı":"İndiriliyor";
     char total[28],count[28],detail[128];
     size_str(total,sizeof total,d->length);
+    trunc_text(x+70,y+13,w-143-tw(B14,total),B21,th.ink,title);
     endtext(edge,y+14,B14,th.subtle,total);
     trunc_text(x+70,y+42,w-123,M14,th.subtle,saved?node(id)->name:tab->filename);
     int line=y+83;
@@ -294,9 +302,12 @@ static void direct_download(Rect r){
         symbol(d->addr.secure?S_LOCK:S_GLOBE,x,line-9,18,d->addr.secure?th.good:th.subtle);
         FMT(detail,"%s   ·   %s",d->addr.secure?"HTTPS":"Şifresiz HTTP",d->addr.authority);
         trunc_text(x+26,line,w-78,M14,th.ink,detail);
-        if(by-line>=63)text(x,line+34,R14,th.subtle,"Onaylarsan dosya doğrudan bu profile indirilecek.");
+        if(by-line>=63)trunc_text(x,line+34,w-50,R14,th.subtle,busy?
+            "Başka bir aktarım sürüyor. Bitince bu dosyayı indirebilirsin.":
+            "Onaylarsan dosya doğrudan bu profile indirilecek.");
         btn(box(x,by,130,40),RELOAD,0,"Vazgeç",0,false,false);
-        btn(box(edge-173,by,173,40),KEEP,0,"İndir   Ctrl + S",S_DOWNLOAD,true,false);
+        if(busy)endtext(edge,by+20,B14,th.subtle,"Aktarım bekleniyor");
+        else btn(box(edge-173,by,173,40),KEEP,0,"İndir   Ctrl + S",S_DOWNLOAD,true,false);
     }else if(done){
         if(saved)FMT(detail,"Konum   ·   %s",node(node(id)->parent)->name);
         else COPY(detail,"Bu indirmeyi görmek için yeniden yükle.");
@@ -310,13 +321,21 @@ static void direct_download(Rect r){
         Rect bar=box(x,line,w-50,9);
         rounded(bar,5,th.line,255);
         int pct=d->length?(int)((u64)d->received*100/d->length):0;
-        if(d->received)rounded(box(x,line,max(8,(int)((u64)bar.w*d->received/d->length)),9),5,th.accent,255);
+        if(d->received)rounded(box(x,line,max(8,(int)((u64)bar.w*d->received/d->length)),9),5,d->paused?th.subtle:th.accent,255);
         if(by-line>=52){
             size_str(count,sizeof count,d->received);
-            FMT(detail,"%s / %s",count,total);text(x,line+33,M14,th.subtle,detail);
+            FMT(detail,"%s / %s",count,total);
+            if(d->paused)CAT(detail,"   ·   En fazla 2 dakika");
+            else if(tab->rate){
+                char rate[28];size_str(rate,sizeof rate,tab->rate);
+                CAT(detail,"   ·   ");CAT(detail,rate);CAT(detail,"/sn");
+            }
+            trunc_text(x,line+33,w-116,M14,th.subtle,detail);
             FMT(detail,"%%%d",pct);endtext(edge,line+33,B14,th.ink,detail);
         }
-        btn(box(edge-150,by,150,40),RELOAD,0,"İptal et   Esc",S_CLOSE,false,false);
+        btn(box(x,by,150,40),RELOAD,0,"İptal et   Esc",S_CLOSE,false,false);
+        btn(box(edge-172,by,172,40),PAUSE_DOWNLOAD,0,d->paused?"Sürdür":"Duraklat",
+            d->paused?S_PLAY:S_PAUSE,true,false);
     }
 }
 static void download_view(Rect r){
@@ -385,7 +404,8 @@ void web_draw(Rect r){
     if(reply->phase==HTTP_READY&&!tab->problem)
         FMT(status,"%s   ·   %d   ·   %d bayt",reply->addr.secure?"TLS 1.2":"HTTP  /  Şifresiz",reply->status,reply->length);
     else if(reply->phase==HTTP_OFFER)COPY(status,"Onay bekleniyor   ·   Esc ile vazgeç");
-    else if(reply->streamed&&loading(tab))COPY(status,"Doğrudan diske indiriliyor");
+    else if(reply->streamed&&loading(tab))COPY(status,reply->paused?
+        "Duraklatıldı   ·   Boşluk ile sürdür":"Diske indiriliyor   ·   Boşluk ile duraklat");
     else COPY(status,"Metin modu");
     if(tab->page&&tab->link>0&&tab->link<=tab->page->nlinks)COPY(status,tab->page->links[tab->link]);
     if(tab->page&&hover.owner==APP_WEB&&hover.action==LINK&&hover.index>0&&hover.index<=tab->page->nlinks)
@@ -507,6 +527,7 @@ void web_event(Event e,Hit h){
             case RELOAD:reload();break;
             case GO:web_load(tab->field,true);break;
             case SAVE:case KEEP:save();break;
+            case PAUSE_DOWNLOAD:web_pause_file();break;
             case SHOW_FILE:
                 if(node(tab->saved)&&file_revision[tab->saved]==tab->saved_version)
                     launch(APP_FILES,node(tab->saved)->parent);
@@ -554,6 +575,7 @@ void web_event(Event e,Hit h){
         else{COPY(tab->field,tab->history[tab->index_now]);tab->caret=strlen(tab->field);tab->focus=tab->select_all=false;tab->link=tab->control=0;}
     }else if(k==KEY_TAB)focus_link(dir);
     else if(k==KEY_ENTER&&tab->focus)web_load(tab->field,true);
+    else if(k==KEY_SPACE&&!tab->focus&&!e.mods&&tab->reply.streamed)web_pause_file();
     else if(k==KEY_ENTER&&tab->reply.phase==HTTP_OFFER)web_keep_file();
     else if(k==KEY_ENTER&&tab->link)follow(tab->link,ctrl);
     else if(k==KEY_DOWN||k==KEY_UP)go_scroll(k==KEY_DOWN?52:-52);
