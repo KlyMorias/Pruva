@@ -64,6 +64,8 @@ python3 tests/install.py ide nvme virtio virtio1
 python3 tests/install.py sata512e ide512e
 python3 tests/native_disk.py
 python3 tests/care.py sata nvme4k
+python3 tests/downloads.py
+python3 tests/downloads.py --trusted
 python3 tests/hid_vm.py --all
 python3 tests/blocks.py --vm
 python3 tests/exfat.py --native4k
@@ -73,6 +75,12 @@ python3 tests/recorder.py
 ~~~
 
 `tests/native_disk.py` sıfırdan iki 384 MiB sanal diske kurar. QEMU cihazları, NVMe ve modern VirtIO üzerinden doğrudan 4096 baytlık mantıksal sektör sunar. Üst ve alt GPT tablolarını bağımsız olarak okur, FAT bölümlerini standart araçlarla denetler ve dışa aktarma ile onarımı dener. `tests/install.py sata512e ide512e` mantıksal 512, fiziksel 4096 baytlık aygıtlarla çalışır. QEMU’nun IDE aygıtı yerel 4096 baytlık mantıksal sektör sunmaz. ATA IDENTIFY ayrıştırıcısı için `make check-blocks` kullanılır.
+
+### Pusula indirmeleri
+
+Küçük dosyalar bellekte hazırlanır. Kurulu bir PruvaStore profili varken, kimlik kodlamalı HTTP 200 yanıtının Content-Length değeri 8 MiB üzerinde ve en çok 512 MiB ise Pusula aynı istekte onay bekler. Ctrl + S ile adı seçip onayla. Bekleme süresi iki dakikadır. Diskte yeterli kesintisiz alan olmalıdır. Çalıştırılabilir içerik otomatik olarak açılmaz. Parçalı HTTP kodlaması veya gzip kullanılan dosyalar için 8 MiB sınırı geçerlidir. İptal edilen dosyalar listede görünmez. Daha önce yazılan ve artık ayrılmamış disk bloklarının fiziksel olarak silinmesi garanti edilmez.
+
+`tests/downloads.py` yerel bir sunucu kullanır. `--trusted` yalnızca geçici bir kopyaya ayrı bir test kökü ekler. Bu seçenek Python cryptography gerektirir. Üretilen sertifikaları, test medyasını veya özel anahtarı paylaşma. Günlük dağıtım için varsayılan `out/` çıktısını kullan.
 
 ### PruvaFS denetimi
 

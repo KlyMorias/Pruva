@@ -30,10 +30,11 @@ git log --all --oneline --decorate --graph -12
 | `vm-2026.12-01` | İlk korunan sürüm. Kod `580ac6f`, kılavuzla birlikte `5460b86` |
 | `vm-2026.12-02` | Dahili 4Kn, 512e sınamaları, Docker araçları ve `tools/devir` |
 | `vm-2026.12-03` | Profil doğrulaması, kullanılabilir alan ve onaylı düzenleme |
+| `vm-2026.12-04` | Pusula’da onaylı, doğrudan diske büyük dosya indirme |
 
-`work/4kn`, `work/dev-env` ve `work/storage-care` dalları ana dala alındı. Eski `9a563c7` taslağını ve önceki devir paketindeki 4Kn yamasını tekrar uygulama. Sonraki çalışmalara güncel `origin/main` üzerinden başla. Varsa henüz birleşmemiş dalları kontrol et.
+`work/4kn`, `work/dev-env`, `work/storage-care` ve `work/downloads` dalları ana dala alındı. Eski `9a563c7` taslağını ve önceki devir paketindeki 4Kn yamasını tekrar uygulama. Sonraki çalışmalara güncel `origin/main` üzerinden başla. Varsa henüz birleşmemiş dalları kontrol et.
 
-**Sıradaki iş** gerçek PC uyumluluğunu, veri güvenliğini ve günlük kullanımı geliştir. Pusula’da büyük dosyalar için kullanıcının onayından sonra diske doğrudan indirme ve kesintide güvenli iptal üzerinde çalış. Ağ denemelerini yerel bir sunucuyla yap. [Derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Çalışırken düzenli kayıt noktaları oluştur, çalışmayan taslakları ayrı bir dalda tut ve bu dosyayı güncel bırak. Yeni kayıtları yetkili özel depoya gönderip uzak dalın aynı commit’te olduğunu doğrula. Çevrimdışı kopya için temiz ana dalda `tools/devir` çalıştır.
+**Sıradaki iş** gerçek PC uyumluluğunu, veri güvenliğini ve günlük kullanımı geliştir. Yoğun ekran çizimi sırasında USB klavyeden çok hızlı gelen tuşlarda veri kaybını gider. xHCI üzerinde PS/2 olmadan dene, yazılan metin ile diskteki veriyi karşılaştır. Sonra Pusula’da indirme sürerken diğer sekmelerden bağımsız ağ istekleri yapabilmeyi değerlendir. [Derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Çalışırken düzenli kayıt noktaları oluştur, çalışmayan taslakları ayrı bir dalda tut ve bu dosyayı güncel bırak. Yeni kayıtları yetkili özel depoya gönderip uzak dalın aynı commit’te olduğunu doğrula. Çevrimdışı kopya için temiz ana dalda `tools/devir` çalıştır.
 
 ## Ürün öncelikleri
 
@@ -52,6 +53,8 @@ git log --all --oneline --decorate --graph -12
 Ayrı Docker ortamında temiz derleme ile üretilen ilk ISO ana makinedeki ISO ile eşleşti. BIOS, UEFI, SATA ve GET form sınamaları konteynerde de geçti. `make check-blocks` ATA IDENTIFY için 512n, 512e, 4Kn ve geçersiz değerleri sınar. QEMU ile 512e SATA ve IDE kurulumu, 512 baytlık SATA ve IDE kurulumu ve medyasız soğuk açılışlar sınandı.
 
 Depolama yöneticisi için `make check-packing` 7.000 yerleşimi ve 148.081 kopyalama hedefini sınadı. SATA ve yerel 4Kn NVMe sanal disklerinde kaydedilmiş iki büyük dosya, düzenleme sonrası soğuk açılışta kaynaklarıyla eşleşti. F5 ve ilk denetim aşamasında iptal, diskin tamamını birebir aynı bıraktı. `make check-volume` ilk ve ikinci PruvaFS kayıtlarında hata enjeksiyonu ile şifreli ve düz profil testlerini içerir.
+
+Pusula büyük indirme denemeleri HTTP ile ve ayrı test sertifikası kullanan HTTPS ile geçti. 9 MiB + 317 baytlık örnek dosya kalıcı diskte soğuk UEFI açılışından sonra birebir eşleşti. Kaydetmeden vazgeçmek diskin hiçbir baytını değiştirmedi. Onay sonrası durdurulan veya yarım kalan indirmeler klasöre eklenmedi. Yeni dağıtım için yerel test kökü barındıran `.work/local-ca` altındakileri kullanma.
 
 ## Sınırlar
 
