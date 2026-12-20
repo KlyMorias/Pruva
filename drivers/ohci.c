@@ -37,7 +37,7 @@ static bool start(ClassicHost *c,Pci *dev){
     o->hcca=alloc(256,256);
     o->ed=alloc((CLASSIC_INPUTS+2)*sizeof(Ed),16);
     o->td=alloc(TD_COUNT*sizeof(Td),16);
-    o->intr=alloc(2*CLASSIC_INPUTS*sizeof(Td),16);
+    o->intr=alloc((INPUT_PENDING+1)*CLASSIC_INPUTS*sizeof(Td),16);
     for(int i=0;i<=BULK_ED;i++){
         o->ed[i].info=SKIP;
         if(i<CLASSIC_INPUTS-1)o->ed[i].next=dma32(o->ed+i+1);
@@ -141,23 +141,42 @@ static int transfer(ClassicHost *c,UsbPipe *pipe,UsbRequest *req,bool read,void 
     }
     return done;
 }
+static void attach(ClassicHost *c){
+    Ohci *o=c->state;
+    UsbSchedule s;
+    u32 links[CLASSIC_INPUTS];
+    for(int i=0;i<CLASSIC_INPUTS;i++)links[i]=dma32(o->ed+i);
+    classic_schedule(&s,c,links,0);
+    o->reg[HC_CTRL]&=~PER;
+    barrier();delay_us(2400);
+    for(int i=0;i<CLASSIC_INPUTS;i++)o->ed[i].next=s.next[i];
+    for(int i=0;i<INPUT_FRAMES;i++)o->hcca[i]=s.frame[i];
+    barrier();o->reg[HC_CTRL]|=PER;
+}
 static void arm(ClassicHost *c,int index){
     Ohci *o=c->state;Listener *l=c->input+index;
-    Td *t=o->intr+index*2;
+    Td *t=o->intr+index*(INPUT_PENDING+1);
     acknowledge(o);
-    set_td(t,2,l->pipe.toggle,l->report,l->pipe.packet,true);
-    publish(o->ed+index,&l->pipe,t,1);
+    for(unsigned k=0;k<l->count;k++)
+        set_td(t+k,2,l->pipe.toggle^(k&1),report_buffer(l,k),l->pipe.packet,true);
+    publish(o->ed+index,&l->pipe,t,l->count);
 }
 static int poll(ClassicHost *c,int index){
     Ohci *o=c->state;Listener *l=c->input+index;
-    Ed *e=o->ed+index;Td *t=o->intr+index*2;
-    if(e->head&1)return USB_STOPPED;
-    if((e->head&~15u)!=e->tail)return USB_PENDING;
-    barrier();e->info=SKIP;
+    Ed *e=o->ed+index;
+    Td *t=o->intr+index*(INPUT_PENDING+1)+l->next;
+    u32 head=e->head;
+    if(head&1)return USB_STOPPED;
+    if((head&~15u)==dma32(t))return USB_PENDING;
+    barrier();
     if(t->flags>>28)return USB_STOPPED;
-    u32 actual=t->ptr?t->ptr-dma32(l->report):l->pipe.packet;
+    if(l->next+1==l->count){
+        if((head&~15u)!=e->tail)return USB_STOPPED;
+        e->info=SKIP;
+    }
+    u32 actual=t->ptr?t->ptr-dma32(report_buffer(l,l->next)):l->pipe.packet;
     if(actual>l->pipe.packet)return USB_STOPPED;
     l->pipe.toggle^=1;
     return actual;
 }
-const HostOps ohci_ops={"OHCI",start,online,reset,transfer,arm,poll,stop};
+const HostOps ohci_ops={"OHCI",start,online,reset,transfer,attach,arm,poll,stop};

@@ -1,6 +1,6 @@
-/* UHCI 1.1 frame list. Permanent queue heads avoid unlink/relink races.
- * Each interrupt input owns a single TD. The final queue is for serialized
- * control and bulk requests, and never contains a pending HID poll. */
+/* UHCI 1.1 frame list. Each interrupt input owns a batch of IN TDs.
+ * The final queue is for serialized control and bulk requests and runs
+ * every frame, independently of the periodic input schedule. */
 #include "usb_classic.h"
 enum { TERM=1,QH_LINK=2,DEPTH=4,ACTIVE=1<<23,LOW_SPEED=1<<26,RETRY=3<<27,
        ERROR=0x00760000,PID_SETUP=0x2d,PID_IN=0x69,PID_OUT=0xe1,MAX_TD=514 };
@@ -9,6 +9,7 @@ typedef struct {volatile u32 next,element;u32 reserved[2];} Head;
 typedef struct {
     u16 io;
     Head *qh;
+    u32 *frames;
     Td *sync,*interrupt;
 } Uhci;
 
@@ -24,9 +25,9 @@ static bool start(ClassicHost *c,Pci *p){
     u64 deadline=millis()+120;
     while(in16(io)&2){if(millis()>=deadline)return false;relax();}
     out16(io+4,0);out16(io+2,0x3f);
-    u32 *frames=alloc(4096,4096);
+    u32 *frames=u->frames=alloc(4096,4096);
     u->qh=alloc((CLASSIC_INPUTS+1)*sizeof(Head),16);
-    u->interrupt=alloc(CLASSIC_INPUTS*sizeof(Td),16);
+    u->interrupt=alloc(INPUT_PENDING*CLASSIC_INPUTS*sizeof(Td),16);
     u->sync=alloc(MAX_TD*sizeof(Td),16);
     for(int i=0;i<=CLASSIC_INPUTS;i++){
         u->qh[i].next=i==CLASSIC_INPUTS?TERM:dma32(u->qh+i+1)|QH_LINK;
@@ -116,18 +117,43 @@ static int transfer(ClassicHost *c,UsbPipe *pipe,UsbRequest *req,bool read,void 
     if(!req)pipe->toggle=toggle;
     return count<=len?count:-1;
 }
+static void attach(ClassicHost *c){
+    Uhci *u=c->state;
+    UsbSchedule s;
+    u32 links[CLASSIC_INPUTS];
+    for(int i=0;i<CLASSIC_INPUTS;i++)links[i]=dma32(u->qh+i)|QH_LINK;
+    classic_schedule(&s,c,links,dma32(u->qh+CLASSIC_INPUTS)|QH_LINK);
+    /* Rebuild the tree only at enumeration, with the HC halted. */
+    u16 cmd=in16(u->io);
+    out16(u->io,cmd&~1u);
+    u64 until=millis()+100;
+    while(!(in16(u->io+2)&0x20)){
+        if(millis()>=until){c->failed=true;return;}
+        relax();
+    }
+    for(int i=0;i<CLASSIC_INPUTS;i++)u->qh[i].next=s.next[i];
+    for(int i=0;i<1024;i++)u->frames[i]=s.frame[i%INPUT_FRAMES];
+    barrier();out16(u->io,cmd);
+}
 static void arm(ClassicHost *c,int i){
     Uhci *u=c->state;Listener *l=c->input+i;
-    Td *t=u->interrupt+i;
-    td_set(t,&l->pipe,PID_IN,l->pipe.toggle,l->report,l->pipe.packet);
+    Td *t=u->interrupt+i*INPUT_PENDING;
+    for(unsigned k=0;k<l->count;k++){
+        td_set(t+k,&l->pipe,PID_IN,l->pipe.toggle^(k&1),report_buffer(l,k),l->pipe.packet);
+        /* Breadth first: one packet per visit, then the next queue. */
+        if(k+1<l->count)t[k].link=dma32(t+k+1);
+    }
     barrier();u->qh[i].element=dma32(t);barrier();
 }
 static int poll(ClassicHost *c,int i){
     Uhci *u=c->state;
-    u32 status=u->interrupt[i].status;
+    Listener *l=c->input+i;
+    Td *t=u->interrupt+i*INPUT_PENDING+l->next;
+    u32 status=t->status;
     if(status&ACTIVE)return USB_PENDING;
     if(status&ERROR)return USB_STOPPED;
-    if(!(u->qh[i].element&1))return USB_PENDING;
+    u32 current=u->qh[i].element;
+    if((current&~15u)==dma32(t)||(l->next+1==l->count&&!(current&1)))return USB_PENDING;
     barrier();
     UsbPipe *p=&c->input[i].pipe;
     int n=((status&0x7ff)+1)&0x7ff;
@@ -135,4 +161,4 @@ static int poll(ClassicHost *c,int i){
     p->toggle^=1;
     return n;
 }
-const HostOps uhci_ops={"UHCI",start,online,reset,transfer,arm,poll,stop};
+const HostOps uhci_ops={"UHCI",start,online,reset,transfer,attach,arm,poll,stop};

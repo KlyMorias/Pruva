@@ -90,7 +90,7 @@ static void stop_input(ClassicHost *c,int i){
     if(!l->device)return;
     c->ops->stop(c,i);
     usb_input_close(&l->input);
-    l->device=NULL;l->pending=false;
+    l->device=NULL;l->next=l->count=0;
 }
 static void remove_device(int id){
     if(id<1||id>MAX_DEVICES)return;
@@ -169,10 +169,17 @@ static bool configure(ClassicDevice *d,int address){
         if(!layout&&it->kind<3&&!control(d,0x21,11,0,it->number,0))continue;
         if(!layout&&it->kind==5)continue;
         Listener *l=c->input+i;
-        if(!l->report)l->report=alloc(1024,1024);
+        if(!l->report){
+            /* An EHCI slot can be reused at a different speed. UHCI and
+             * OHCI cannot address a high speed interrupt endpoint. */
+            l->stride=c->ops==&ehci_ops?1024:64;
+            l->report=alloc(INPUT_PENDING*l->stride,l->stride);
+        }
         l->device=d;l->kind=it->kind;l->pipe=make_pipe(d->ctrl,it->addr,it->maxpkt,it->interval);
-        l->pending=true;l->due=0;
+        l->next=0;l->count=l->kind==4?1:INPUT_PENDING;
         usb_input_open(&l->input,l->kind,layout);
+        c->ops->attach(c);
+        if(c->failed)return false;
         c->ops->arm(c,i);added++;
         logf_("%s input address=%d endpoint=%d kind=%d map=%d flags=%d\n",c->ops->name,address,it->addr,l->kind,layout!=NULL,l->input.flags);
     }
@@ -250,19 +257,18 @@ void classic_poll(void){
         for(int i=0;i<CLASSIC_INPUTS;i++){
             Listener *l=c->input+i;
             if(!l->device)continue;
-            if(l->pending){
+            /* Only read retired descriptors. Keep the whole batch owned
+             * until it drains, even if only one packet was available. */
+            while(l->next<l->count){
                 int got=c->ops->poll(c,i);
-                if(got==USB_STOPPED){stop_input(c,i);continue;}
-                if(got>=0){
-                    const u8 *p=l->report;
-                    if(l->kind==4)l->device->changes|=(got?p[0]:0)|(got>=2?(u32)p[1]<<8:0);
-                    else usb_input_report(&l->input,p,got);
-                    l->pending=false;
-                    int delay=l->pipe.speed==USB_HIGH?(1<<(l->pipe.interval-1))/8:l->pipe.interval;
-                    l->due=now+min(delay,32);
-                }
+                if(got==USB_PENDING)break;
+                if(got<0||got>l->pipe.packet){stop_input(c,i);break;}
+                const u8 *p=report_buffer(l,l->next++);
+                if(l->kind==4)l->device->changes|=(got?p[0]:0)|(got>=2?(u32)p[1]<<8:0);
+                else usb_input_report(&l->input,p,got);
             }
-            if(!l->pending&&now>=l->due){c->ops->arm(c,i);l->pending=true;}
+            if(!l->device)continue;
+            if(l->next==l->count){l->next=0;c->ops->arm(c,i);}
             usb_input_repeat(&l->input,now);
         }
         if(now>=c->next_probe){

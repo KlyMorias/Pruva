@@ -303,7 +303,7 @@ check-agenda: $(OUT)/test-agenda
 	python3 tests/agenda.py
 
 .PHONY: check-hid
-$(OUT)/test-hid: tests/hid.c tests/host_pages.c drivers/hid.c drivers/usb_device.c drivers/hid.h drivers/usb_device.h include/input.h include/base.h | $(OUT)
+$(OUT)/test-hid: tests/hid.c tests/host_pages.c drivers/usb_schedule.c drivers/usb_classic.h drivers/hid.c drivers/usb_device.c drivers/hid.h drivers/usb_device.h include/input.h include/base.h | $(OUT)
 	$(CC) $(CHECK_FLAGS) -Idrivers -ffunction-sections -fdata-sections -Wl,--gc-sections $(filter %.c,$^) -o $@
 check-hid: $(OUT)/test-hid
 	$<

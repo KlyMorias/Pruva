@@ -3,21 +3,23 @@
 int pointer_x,pointer_y,pointer_buttons,pointer_speed=10;
 bool layout_us;
 u8 keys_down[256];
-static Event events[256];
-static u8 head,tail;
+enum { EVENT_CAPACITY=1024, EVENT_MASK=EVENT_CAPACITY-1 };
+static Event events[EVENT_CAPACITY];
+static unsigned head,tail;
 static int rx,ry;
 static bool caps;
 bool input_caps(void){return caps;}
 static void push(Event e){
-    if(e.type==EV_MOVE && head!=tail && events[(u8)(head-1)].type==EV_MOVE){
-        events[(u8)(head-1)]=e;return;
+    if(e.type==EV_MOVE && head!=tail && events[(head-1)&EVENT_MASK].type==EV_MOVE){
+        events[(head-1)&EVENT_MASK]=e;return;
     }
-    if((u8)(head+1)==tail)tail++;
-    events[head++]=e;
+    events[head]=e;
+    head=(head+1)&EVENT_MASK;
+    if(head==tail)tail=(tail+1)&EVENT_MASK;
 }
 bool event_read(Event *e){
     if(head==tail)return false;
-    *e=events[tail];memset(events+tail,0,sizeof *e);tail++;return true;
+    *e=events[tail];memset(events+tail,0,sizeof *e);tail=(tail+1)&EVENT_MASK;return true;
 }
 static int mods(void){
     return (keys_down[KEY_LSHIFT]||keys_down[KEY_RSHIFT]?MOD_SHIFT:0)|

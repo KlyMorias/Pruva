@@ -1,7 +1,7 @@
 /* Synthetic, byte-exact USB HID reports. This test does not access a host
  * keyboard, microphone or USB device. Exercise the same parser as all four
  * host controllers, including short packets and device removal. */
-#include "usb_device.h"
+#include "usb_classic.h"
 #include <assert.h>
 #include <stdio.h>
 static BootInfo display={.width=1440,.height=900};
@@ -154,7 +154,47 @@ static void malformed(void){
         page_release(m);
     }
 }
+/* Build lists with mixed intervals and empty slots. Walk exactly what the
+ * controller sees, checking latency, duplicate links and termination. */
+static void schedule_test(void){
+    ClassicHost host={0};
+    UsbSchedule s;
+    u32 links[CLASSIC_INPUTS];
+    for(int i=0;i<CLASSIC_INPUTS;i++)links[i]=i+1;
+    for(int trial=0;trial<5000;trial++){
+        unsigned period[CLASSIC_INPUTS]={0};
+        for(unsigned i=0;i<CLASSIC_INPUTS;i++){
+            Listener *l=host.input+i;
+            if(!trial||(random_byte()&3)==0){l->device=NULL;continue;}
+            l->device=(ClassicDevice*)&host;
+            bool high=random_byte()&1;
+            l->pipe.speed=high?USB_HIGH:USB_FULL;
+            unsigned v=1+random_byte()%(high?16:255);
+            l->pipe.interval=v;
+            unsigned ms=high?(1u<<(v-1))/8:v;
+            unsigned k=1;
+            while(k<INPUT_FRAMES&&k*2<=ms)k*=2;
+            period[i]=k;
+        }
+        classic_schedule(&s,&host,links,0);
+        for(unsigned frame=0;frame<INPUT_FRAMES;frame++){
+            u32 mask=0;
+            for(u32 id=s.frame[frame];id;id=s.next[id-1]){
+                assert(id<=CLASSIC_INPUTS);
+                unsigned bit=1u<<(id-1);
+                assert(!(mask&bit));
+                mask|=bit;
+            }
+            for(unsigned i=0;i<CLASSIC_INPUTS;i++){
+                unsigned k=period[i];
+                assert(!!(mask&(1u<<i))==(k&&frame%k==i%k));
+            }
+        }
+    }
+    printf("PASS USB periodic lists, 5000 schedules, mixed speeds, intervals, detach\n");
+}
 int main(void){
+    schedule_test();
     keyboard_test();mouse_test();touch_test();malformed();
     printf("PASS USB HID arrays, rollover, media IDs, bitmap, 12-bit pointer, tablet, tap, scroll, unplug, 24000 mutations (%d moves)\n",moves);
 }

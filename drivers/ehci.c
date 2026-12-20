@@ -58,7 +58,7 @@ static bool start(ClassicHost *c,Pci *dev){
     e->periodic=alloc(sizeof(Queue)*CLASSIC_INPUTS,128);
     e->async=alloc(sizeof(Queue),128);
     e->control=alloc(sizeof(Qtd)*3,64);
-    e->interrupt=alloc(sizeof(Qtd)*CLASSIC_INPUTS,64);
+    e->interrupt=alloc(sizeof(Qtd)*INPUT_PENDING*CLASSIC_INPUTS,64);
     for(int i=0;i<CLASSIC_INPUTS;i++){
         Queue *q=e->periodic+i;
         q->link=i+1<CLASSIC_INPUTS?dma32(q+1)|QUEUE:TERMINATE;
@@ -107,7 +107,12 @@ static void endpoint(Queue *q,const UsbPipe *p,bool interrupt,int slot){
         if(!p->ep&&speed!=2)q->ep|=1u<<27;
     }
     q->caps=(1u<<30)|((u32)p->hub<<16)|((u32)p->port<<23);
-    if(interrupt)q->caps|=speed==2?1u<<(slot&7):0x1c01;
+    if(interrupt){
+        if(speed==2){
+            unsigned stride=1u<<(clamp(p->interval,1,4)-1);
+            for(unsigned j=slot%stride;j<8;j+=stride)q->caps|=1u<<j;
+        }else q->caps|=0x1c01;
+    }
 }
 static void publish(Queue *q,Qtd *first){
     q->current=0;
@@ -151,19 +156,35 @@ static void stop(ClassicHost *c,int index){
     idle(e->periodic+index);barrier();
     schedule(c,PER,true);
 }
+static void attach(ClassicHost *c){
+    Ehci *e=c->state;
+    UsbSchedule s;
+    u32 links[CLASSIC_INPUTS];
+    for(int i=0;i<CLASSIC_INPUTS;i++)links[i]=dma32(e->periodic+i)|QUEUE;
+    classic_schedule(&s,c,links,TERMINATE);
+    if(!schedule(c,PER,false))return;
+    for(int i=0;i<CLASSIC_INPUTS;i++){
+        Queue *q=e->periodic+i;
+        q->link=s.next[i];
+        if(!q->ep&&c->input[i].device)endpoint(q,&c->input[i].pipe,true,i);
+    }
+    for(int i=0;i<1024;i++)e->frames[i]=s.frame[i%INPUT_FRAMES];
+    barrier();schedule(c,PER,true);
+}
 static void arm(ClassicHost *c,int index){
     Ehci *e=c->state;Listener *l=c->input+index;
-    Queue *q=e->periodic+index;Qtd *t=e->interrupt+index;
-    if(!q->ep){
-        if(!schedule(c,PER,false))return;
-        endpoint(q,&l->pipe,true,index);
-        if(!schedule(c,PER,true))return;
+    Qtd *t=e->interrupt+index*INPUT_PENDING;
+    for(unsigned k=0;k<l->count;k++){
+        Qtd *next=k+1<l->count?t+k+1:NULL;
+        descriptor(t+k,1,l->pipe.toggle^(k&1),report_buffer(l,k),l->pipe.packet,next);
+        /* Short HID reports still advance to the next interrupt IN. */
+        t[k].alt=t[k].next;
     }
-    descriptor(t,1,l->pipe.toggle,l->report,l->pipe.packet,NULL);publish(q,t);
+    publish(e->periodic+index,t);
 }
 static int poll(ClassicHost *c,int index){
     Ehci *e=c->state;UsbPipe *p=&c->input[index].pipe;
-    u32 token=e->interrupt[index].token;
+    u32 token=e->interrupt[index*INPUT_PENDING+c->input[index].next].token;
     if(token&ACTIVE)return USB_PENDING;
     if(token&ERROR)return USB_STOPPED;
     barrier();
@@ -171,4 +192,4 @@ static int poll(ClassicHost *c,int index){
     if(len<0)return USB_STOPPED;
     p->toggle^=1;return len;
 }
-const HostOps ehci_ops={"EHCI",start,online,reset,transfer,arm,poll,stop};
+const HostOps ehci_ops={"EHCI",start,online,reset,transfer,attach,arm,poll,stop};

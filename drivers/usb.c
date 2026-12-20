@@ -7,7 +7,9 @@
 #include "pci.h"
 #include "io.h"
 
-enum { MAX_XHCI=4, MAX_SLOTS=24, MAX_HID=16, RING_N=256, STATUS_ERROR=0xff };
+enum { MAX_XHCI=4, MAX_SLOTS=24, MAX_HID=16, RING_N=256, STATUS_ERROR=0xff,
+       EVENT_N=1024, HID_PENDING=32, REPORT_STRIDE=1024 };
+_Static_assert(MAX_HID*HID_PENDING<=EVENT_N/2,"reserve events for control, ports and storage");
 typedef volatile u32 R;
 typedef struct {u64 ptr;u32 size,flags;} Trb;
 typedef struct {Trb *entries;int at;u32 cycle;} Ring;
@@ -29,6 +31,8 @@ typedef struct {
     int kind,ep,len;
     bool live;
     u8 *report;
+    Trb *posted[HID_PENDING];
+    unsigned next,depth;
     UsbInput input;
 } Hid;
 struct Controller {
@@ -74,14 +78,28 @@ static bool event(Controller *c,Trb *out){
     volatile Trb *p=r->entries+r->at;
     if((p->flags&1)!=r->cycle)return false;
     barrier();*out=*p;
-    if(++r->at==RING_N){r->at=0;r->cycle^=1;}
+    if(++r->at==EVENT_N){r->at=0;r->cycle^=1;}
     write64(c->intr+6,(u64)(r->entries+r->at)|8);
     return true;
 }
-static void arm(Hid *h){
-    memset(h->report,0,h->len);
-    produce(&h->ring,(u64)h->report,h->len,TYPE(1)|(1u<<5)|4);
+/* Keep several interrupt IN transactions live while the compositor,
+ * a filesystem flush or an unrelated device occupies the main loop.
+ * A TRB slot wraps after 255 entries, independently of the report FIFO.
+ * Never reuse a report until its matching transfer event has arrived. */
+static void post_report(Hid *h,unsigned index){
+    u8 *data=h->report+index*REPORT_STRIDE;
+    memset(data,0,h->len);
+    h->posted[index]=produce(&h->ring,(u64)data,h->len,TYPE(1)|(1u<<5)|4);
+}
+static void notify_endpoint(Hid *h){
     barrier();h->device->c->db[h->device->slot]=h->ep;
+}
+static void arm(Hid *h){
+    /* Hub notifications stay single-shot until the change bits clear. */
+    h->depth=h->kind==4?1:HID_PENDING;
+    h->next=0;
+    for(unsigned k=0;k<h->depth;k++)post_report(h,k);
+    notify_endpoint(h);
 }
 static void release_hid(Hid *h){
     if(!h->live)return;
@@ -93,15 +111,22 @@ static void process_hid(Controller *c,Trb e){
         Hid *h=hid+i;
         if(!h->live||h->device->c!=c||(int)h->device->slot!=slot||ep!=h->ep)continue;
         if(code!=1&&code!=13){logf_("xHCI interrupt endpoint stopped code=%d\n",code);release_hid(h);return;}
+        unsigned index=h->next;
         int n=h->len-(e.size&0xffffff);
-        u8 *p=h->report;
+        if(n<0||(e.flags&4)||e.ptr!=(u64)h->posted[index]){
+            logf_("xHCI interrupt completion mismatch slot=%d ep=%d\n",slot,ep);
+            release_hid(h);return;
+        }
+        u8 *p=h->report+index*REPORT_STRIDE;
         if(h->kind==4){
             h->device->changes|=(n>=1?p[0]:0)|(n>=2?(u32)p[1]<<8:0);
             h->device->rearm=true;
             break;
         }
         usb_input_report(&h->input,p,n);
-        arm(h);break;
+        h->next=(index+1)%h->depth;
+        post_report(h,index);notify_endpoint(h);
+        break;
     }
 }
 static u32 wait_event(Controller *c,int type,u64 ptr,int slot,Trb *report){
@@ -296,7 +321,7 @@ static bool configure(UsbDevice *d) {
         if(!h)return false;
         h->device=d;h->ep=ep;h->kind=it[i].kind;h->len=it[i].maxpkt;
         h->live=false;
-        if(!h->report)h->report=alloc(1024,1024);
+        if(!h->report)h->report=alloc(REPORT_STRIDE*HID_PENDING,REPORT_STRIDE);
         ring_init(&h->ring);added++;
         ep_context(input(d,ep+1),&h->ring,7,interval_for(d->speed,it[i].interval),it[i].maxpkt,it[i].maxpkt);
     }
@@ -513,8 +538,12 @@ static bool start(Controller *c,Pci *p){
         for(int j=0;j<scratch;j++)pages[j]=(u64)alloc(4096,4096);
         c->dcbaa[0]=(u64)pages;
     }
-    ring_init(&c->cmd);ring_init(&c->ev);
-    Trb *erst=alloc(64,64);erst->ptr=(u64)c->ev.entries;erst->size=RING_N;
+    ring_init(&c->cmd);
+    /* One physically aligned segment, never straddling a 64 KiB boundary. */
+    _Static_assert(EVENT_N*sizeof(Trb)<=65536,"xHCI event ring segment");
+    c->ev.entries=alloc(EVENT_N*sizeof(Trb),EVENT_N*sizeof(Trb));
+    c->ev.at=0;c->ev.cycle=1;
+    Trb *erst=alloc(64,64);erst->ptr=(u64)c->ev.entries;erst->size=EVENT_N;
     op[14]=c->slots;write64(op+12,(u64)c->dcbaa);write64(op+6,(u64)c->cmd.entries|1);
     c->intr[0]=0;c->intr[2]=1;write64(c->intr+6,(u64)c->ev.entries);write64(c->intr+4,(u64)erst);
     barrier();op[0]=1;
@@ -539,7 +568,7 @@ void usb_poll(void){
     for(int i=0;i<nctrl;i++){
         Controller *c=controllers+i;if(c->failed)continue;
         Trb e;
-        for(int n=0;n<RING_N&&event(c,&e);n++){
+        for(int n=0;n<EVENT_N&&event(c,&e);n++){
             int type=(e.flags>>10)&63;
             if(type==32)process_hid(c,e);
             if(type==34)c->last_probe=0;
