@@ -30,7 +30,8 @@ image="pruva-dev:$profile"
 docker build --quiet --platform linux/amd64 --target "$profile" -t "$image" - < tools/Dockerfile >/dev/null
 args=(--rm --platform linux/amd64 --network none --read-only
     --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt=no-new-privileges
-    --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g)
+    --env TMPDIR=/tmp --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g
+    --tmpfs /var/tmp:rw,nosuid,nodev,mode=1777,size=256m)
 if [[ -t 0 && -t 1 ]]; then args+=(-it); fi
 for dir in Makefile apps boot disk docs drivers include installer kernel media net office paper scripts sdk tests third_party ui user; do
     if [[ ! -e "$dir" || -L "$dir" ]]; then
