@@ -8,6 +8,7 @@
 #include "backup.h"
 #include "password.h"
 #include "care.h"
+#include "download.h"
 #include "../disk/store.h"
 #include <assert.h>
 #include <stdio.h>
@@ -496,6 +497,54 @@ static void check_care(const VaultKey *key){
     free(sample);free(readback);
     printf("Care %u B %s: verify, consent, damaged root and object, mirror/copy/publish failures, cancel, clone relocation and cold remount: PASS\n",p.unit*512,key?"encrypted":"plain");
 }
+static void check_download(const VaultKey *key){
+    const char *name="Kıyı.pva";
+    const u32 size=FS_CHUNK*6+79;
+    u8 *src=malloc(size),*dst=malloc(size);assert(src&&dst);
+    for(u32 i=0;i<size;i++)src[i]=(i*181u+(i>>3))&255;
+    writes=0;
+    assert(!transfer_busy()&&!download_active());
+    assert(download_begin("bozuk/ad",size)&&download_begin(name,0)&&download_begin(name,FS_FILE_LIMIT+1));
+    assert(!download_begin(name,size)&&transfer_busy()&&download_active()&&!writes);
+    assert(download_begin("ikinci",size)&&!care_begin(true,true));
+    assert(download_data(src,FS_CHUNK-1)&&!writes);
+    assert(download_finish()<0&&!transfer_busy()&&fs_find(FS_DOCS,name)<0);
+    assert(!download_begin(name,size));
+    assert(download_data(src,FS_CHUNK)&&writes>0);
+    download_cancel();
+    assert(!fs_dirty&&fs_find(FS_DOCS,name)<0&&!fs_store_used()&&store_idle());
+    assert(!download_begin(name,size));
+    assert(!download_data(src,size+1)&&!download_active());
+    assert(!download_begin(name,size));
+    skip_write=writes+1;
+    assert(!download_data(src,FS_CHUNK)&&!download_active());
+    skip_write=0;
+    assert(!transfer_busy()&&!fs_dirty&&!fs_store_used());
+    assert(!download_begin(name,size));
+    assert(download_data(src,size));
+    skip_flush=flushes+1;
+    assert(download_finish()<0&&!download_active()&&fs_find(FS_DOCS,name)<0);
+    skip_flush=0;
+    remount(key);
+    assert(!download_begin(name,size));
+    /* An independent foreground save must not touch reserved records. */
+    int other=fs_create(FS_DOCS,NODE_BINARY,name);
+    assert(other>=FS_FIRST&&fs_write(other,src+1,size-1)&&fs_save());
+    for(u32 i=0;i<size;){
+        u32 n=min(7121+(i%8513),size-i);
+        assert(download_data(src+i,n));i+=n;
+    }
+    int id=download_finish();assert(id>=FS_FIRST&&id!=other&&!transfer_busy());
+    assert(node(id)->type==NODE_BINARY&&!strcmp(node(id)->name,"Kıyı (2).pva"));
+    assert(fs_save()&&fs_check_committed());
+    remount(key);
+    assert(fs_read_at(other,0,dst,size-1)&&!memcmp(src+1,dst,size-1));
+    assert(fs_read_at(id,0,dst,size)&&!memcmp(src,dst,size));
+    assert(fs_trash(id)&&fs_remove(id)&&fs_trash(other)&&fs_remove(other)&&fs_save());
+    fs_change();assert(fs_save());free(src);free(dst);
+    printf("Download %u B %s: truncation, error, cancel, conflict, inert file, interleaved save and remount: PASS\n",
+           disk_plan(volume).unit*512,key?"encrypted":"plain");
+}
 static void check_records(const VaultKey *key){
     u8 sample[PVA_STORE_SIZE],out[PVA_STORE_SIZE],tag[32],other[32],digest[32];
     u8 *pool=fs_record_pool();
@@ -837,7 +886,7 @@ static void extended_test(bool protect){
     remount(key);
     assert(!node(id)&&!memcmp(fs_data(copy),"xyz",3));
     printf("PruvaStore %s: clone, immutable records, cross-chunk reads, interrupted write, invalid extent, data and trailer damage, reclamation: PASS\n",protect?"encrypted":"plain");
-    check_care(key);
+    check_care(key);check_download(key);
     data[0]^=12;
     check_collection(&share,list,data,n,key);
     free(b);free(data);
@@ -942,7 +991,7 @@ static void test_profiles(bool native){
     assert(job.phase==INST_DONE&&layout_profiles(device,p)==4);
     payload=(Payload*)(device+p.system*512);
     remount(keys);
-    if(native)check_care(keys);
+    if(native){check_care(keys);check_download(keys);}
     if(native){
         assert(boot->efi&&p.unit==8&&p.store%8==0&&p.system%8==0);
         u8 *copy=device+(p.system+SYSTEM_SECTORS)*512;

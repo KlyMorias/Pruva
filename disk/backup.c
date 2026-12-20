@@ -86,7 +86,7 @@ static bool init(bool writing,const char *pass){
     backup=(BackupInfo){.exporting=writing};
     if(!volume||fs_failed||fs_dirty||fs_locked||!disk_existing(volume,payload->uuid))
         return fail("Yedekler için kayıtları tamamlanmış bir Pruva diski gerekli.");
-    if(exchange_busy())return fail("Önce açık aktarımın bitmesini bekle.");
+    if(transfer_busy())return fail("Önce açık aktarımın bitmesini bekle.");
     if(!pass||strlen(pass)>=PASS_CAP)return fail("Parola çok uzun.");
     int chars=0;
     for(const char *s=pass;*s;chars++)if(utf8_next(&s)<32)return fail("Parola geçersiz.");

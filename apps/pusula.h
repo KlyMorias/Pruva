@@ -7,7 +7,7 @@
 
 enum { MAX_TABS=6 };
 typedef struct {
-    bool open,queued,focus,select_all,find,find_all,pictures,preview_pending;
+    bool open,queued,focus,select_all,find,find_all,pictures,preview_pending,save_pending;
     int finished,received;
     RasterImage inline_image[READER_IMAGES+1];
     int index_now,count,caret,scroll,extent,visible,reflow,redirects;

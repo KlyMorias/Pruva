@@ -25,7 +25,7 @@ static void overview(void){
 }
 void care_open(void){
     if(ui_mode!=MODE_DESKTOP||!volume||fs_locked)return;
-    if(exchange_busy()){toast(S_INFO,"Önce açık aktarımın bitmesini bekle.");return;}
+    if(transfer_busy()){toast(S_INFO,"Önce açık aktarımın bitmesini bekle.");return;}
     if(!save_changes()||fs_failed){toast(S_WARNING,"Açık dosyalar kaydedilemedi.");return;}
     video_pause();music_stop();
     ui_mode=MODE_CARE;overview();

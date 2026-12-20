@@ -41,6 +41,9 @@ int exchange_detect(const char *name,const u8 *buf,u32 n);
 int exchange_kind(const char *name);
 const char *exchange_import(Fat *v,const FatItem *item,int *saved);
 bool exchange_busy(void);
+/* Includes unrelated staging, such as browser downloads. Only the
+ * exchange UI should use exchange_busy() to drive its own progress. */
+bool transfer_busy(void);
 u32 exchange_percent(void);
 const char *exchange_begin(Fat *v,const FatItem *item,int *saved);
 const char *exchange_continue(int *saved);

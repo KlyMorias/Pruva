@@ -26,7 +26,7 @@ class Files(Site):
         if self.path=='/kesit.bin':
             self.send_header('Content-Encoding','gzip')
             self.send_header('Content-Disposition','attachment; filename="ignored.bin"')
-        self.send_header('Content-Length',str(len(content) if self.path!='/buyuk' else 10000000))
+        self.send_header('Content-Length',str(len(content) if self.path!='/buyuk' else 600000000))
         self.end_headers()
         self.wfile.write(content)
         self.close_connection=True
@@ -62,7 +62,7 @@ def main():
         v.wait('Pusula: saved file id=10 type=8',20)
         v.wait('PruvaFS: saved generation=4',10)
         v.key('ctrl-w',.34);v.key('ctrl-1',.29);v.key('tab',.23);v.key('ctrl-ret',.4)
-        v.wait('Dosya için 8 MiB',10);v.clean_shot('limit')
+        v.wait('Dosya için 512 MiB',10);v.clean_shot('limit')
         v.key('ctrl-w',.28)
         for _ in range(5):v.key('ctrl-t',.26)
         v.clean_shot('six')
@@ -81,5 +81,5 @@ def main():
     copy=WORK/'from-pusula.png'
     subprocess.run(['mcopy','-o','-i',f'{disk}@@{SHARE}','::/PRV00001.PNG',copy],check=True)
     assert copy.read_bytes()==PHOTO
-    print('PASS search, tab state, download consent, 8 MiB cap, PNG preview, gzip binary, remount, byte comparison')
+    print('PASS search, tab state, download consent, 512 MiB upper bound, PNG preview, gzip binary, remount, byte comparison')
 if __name__=='__main__':main()

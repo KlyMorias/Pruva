@@ -22,14 +22,14 @@ def opts(bus,path):
     elif bus in ('ide','sata'):args['disk']=path
     else:raise ValueError('Unknown emulated drive: '+str(bus))
     return args
-def run(bus,size_mib=128,label=None,profile=None):
+def run(bus,size_mib=128,label=None,profile=None,image=None):
     if bus in ('nvme4k','virtio4k') and size_mib==128:size_mib=384
     label=label or bus
     WORK.mkdir(exist_ok=True)
     path=WORK/(label+'-install.raw')
     with open(path,'wb') as f:f.truncate(size_mib<<20)
     start=time.monotonic()
-    with VM('install-'+label,**opts(bus,path)) as v:
+    with VM('install-'+label,image=image,**opts(bus,path)) as v:
         v.wait('graphics ready',40)
         v.key('f2',.38)
         v.wait('SETUP disk selection')

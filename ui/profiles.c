@@ -42,7 +42,7 @@ void profiles_open(void){
         stage=CHOOSER;set_wallpaper(1);
     }else{
         if(ui_mode!=MODE_DESKTOP||!volume||fs_locked)return;
-        if(exchange_busy()){toast(S_INFO,"Önce dosya aktarımının bitmesini bekle.");return;}
+        if(transfer_busy()){toast(S_INFO,"Önce dosya aktarımının bitmesini bekle.");return;}
         if(!save_changes()){toast(S_WARNING,"Profiller için önce belgelerini kaydet.");return;}
         video_pause();music_stop();stage=DASH;
     }

@@ -2,6 +2,7 @@
  * recovery media. Only a live boot exposes the update and rollback tools. */
 #include "apps.h"
 #include "service.h"
+#include "exchange.h"
 
 enum { EXIT=1,PREV,NEXT,RESCAN,ASK,ACCEPT,APPLY,POWER };
 static int previous,available[MAX_DRIVES],total,selected;
@@ -24,6 +25,7 @@ static void list(void){
 void maintain_open(void){
     if(ui_mode!=MODE_WELCOME&&ui_mode!=MODE_DESKTOP)return;
     if(ui_mode==MODE_DESKTOP){
+        if(transfer_busy()){toast(S_INFO,"Önce açık aktarımın bitmesini bekle.");return;}
         if(!volume||!recorder_finish()||!flush_editors()||!fs_save()){
             toast(S_WARNING,"Kurtarmayı açmadan önce dosyalarını kaydet.");return;
         }

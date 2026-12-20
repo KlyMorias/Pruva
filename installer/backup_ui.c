@@ -31,7 +31,7 @@ static void home(void){
 }
 void backup_screen(void){
     if(ui_mode!=MODE_DESKTOP||!volume||fs_locked)return;
-    if(exchange_busy()){toast(S_INFO,"Aktarım bitince Yedek’i açabilirsin.");return;}
+    if(transfer_busy()){toast(S_INFO,"Aktarım bitince Yedek’i açabilirsin.");return;}
     if(!recorder_finish()||!flush_editors()||!fs_save()||fs_failed){
         toast(S_WARNING,"Önce açık belgeleri diske kaydet.");return;
     }

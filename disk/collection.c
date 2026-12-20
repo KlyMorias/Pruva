@@ -83,7 +83,7 @@ static const char *append(Collection *p,const FatItem *src,int parent){
     return NULL;
 }
 const char *exchange_group(Fat *v,const FatItem *items,const bool *selection,int count){
-    if(exchange_busy()||!v||!v->disk||!items||!selection||count<1||count>FAT_LIST_MAX)
+    if(transfer_busy()||!v||!v->disk||!items||!selection||count<1||count>FAT_LIST_MAX)
         return "Bir klasör ya da dosya seç.";
     int picked=0,first=-1;
     for(int i=0;i<count;i++)if(selection[i]){first=i;picked++;}

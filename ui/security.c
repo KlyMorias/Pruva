@@ -33,7 +33,7 @@ bool security_idle(void){
 }
 void security_open(void){
     if(ui_mode!=MODE_DESKTOP||!volume||!fs_encrypted||fs_locked)return;
-    if(exchange_busy()){toast(S_INFO,"Açık aktarımın bitmesini bekle.");return;}
+    if(transfer_busy()){toast(S_INFO,"Açık aktarımın bitmesini bekle.");return;}
     if(!save_changes()||fs_failed){toast(S_WARNING,"Önce açık dosyalarını kaydet.");return;}
     video_pause();music_stop();
     erase();password_cancel();stage=OPTIONS;

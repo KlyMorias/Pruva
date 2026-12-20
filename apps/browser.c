@@ -3,6 +3,7 @@
  * UI remains responsive if the user switches tabs during a request. */
 #include "pusula.h"
 #include "exchange.h"
+#include "download.h"
 
 static WebTab store[MAX_TABS],*fetching;
 WebTab *tabs[MAX_TABS],*tab;
@@ -16,6 +17,7 @@ static int fetch_image,decode_image;
 static WebTab *decoding;
 static Raster raster;
 static u32 held;
+static u64 progress_shown;
 static void cancel_image(void){
     if(fetch_image){http_cancel();fetching=NULL;fetch_image=0;}
 }
@@ -44,8 +46,8 @@ static void clear_document(WebTab *t){
         *b=(RasterImage){0};
     }
     t->finished=t->received=0;
-    t->pictures=t->preview_pending=false;
-    if(t==fetching){http_cancel();fetching=NULL;}
+    t->pictures=t->preview_pending=t->save_pending=false;
+    if(t==fetching){download_cancel();http_cancel();fetching=NULL;}
     if(t->page)page_release(t->page);
     if(t->preview)page_release(t->preview);
     if(t->file)page_release(t->file);
@@ -222,10 +224,36 @@ static void complete_image(void){
     else publish(fetching,fetch_image,(RasterImage){0});
     cancel_image();
 }
+static void saved(WebTab *t,int id){
+    t->saved=id;t->saved_version=file_revision[id];
+    Node *file=node(id);
+    logf_("Pusula: saved file id=%d type=%d bytes=%u\n",id,file->type,file->len);
+    t->save_pending=volume&&!fs_save();
+    if(t->save_pending)toast(S_WARNING,"Dosya bu oturumda açık. Disk kaydı doğrulanamadı.");
+    else{
+        char info[150];FMT(info,"%s  /  %s",node(file->parent)->name,file->name);
+        toast(S_CHECK,info);
+    }
+    dirty=true;
+}
 static bool store_file(int index,const char *value){
-    if(index!=web_index()||!tab->file||!valid_name(value)){
+    if(index!=web_index()||!valid_name(value)){
         modal_error("Dosya adı geçersiz.");return false;
     }
+    if(tab->reply.streamed){
+        if(fetching!=tab||response.phase!=HTTP_OFFER){
+            modal_error("İndirme isteğinin süresi doldu. Sayfayı yenile.");return false;
+        }
+        const char *reason=download_begin(value,response.length);
+        if(reason){modal_error(reason);return false;}
+        if(!http_accept(download_data)){
+            download_cancel();modal_error("Bağlantı kapandı. Sayfayı yenile.");return false;
+        }
+        COPY(tab->filename,value);
+        tab->reply.phase=HTTP_WAITING;progress_shown=now;
+        dirty=true;return true;
+    }
+    if(!tab->file){modal_error("Dosya artık kullanılamıyor.");return false;}
     char name[FS_NAME];
     u32 len=tab->reply.length;
     int type=exchange_detect(value,tab->file,len);
@@ -237,18 +265,11 @@ static bool store_file(int index,const char *value){
         if(id>=0){fs_trash(id);fs_remove(id);}
         modal_error("Kopya oluşturulamadı. Disk alanını kontrol et.");return false;
     }
-    tab->saved=id;tab->saved_version=file_revision[id];
-    logf_("Pusula: saved file id=%d type=%d bytes=%u\n",id,type,len);
-    if(volume&&!fs_save())toast(S_WARNING,"Dosya bellekte kaldı. Disk kaydı başarısız.");
-    else{
-        char info[120];FMT(info,"%s  /  %s",node(parent)->name,name);
-        toast(S_CHECK,info);
-    }
-    dirty=true;
+    saved(tab,id);
     return true;
 }
 void web_keep_file(void){
-    if(!tab->file)return;
+    if(!tab->file&&tab->reply.phase!=HTTP_OFFER)return;
     const char *info=tab->reply.addr.secure?"Yeni bir kopya eklenecek. Mevcut dosyaların üzerine yazılmaz.":
         "Kaynak şifresiz HTTP kullanıyor. Yalnızca güvendiğin dosyaları kaydet.";
     prompt("Dosyayı kaydet",info,tab->filename,"Kaydet",web_index(),store_file);
@@ -261,7 +282,11 @@ static void complete(WebTab *t){
         t->reply=response;t->reply.body=NULL;
         if(response.phase==HTTP_READY){
             if(*response.redirect)redirect(t,&response);
-            else if(response.download){
+            else if(response.streamed){
+                int id=download_finish();
+                if(id<0)t->problem="İndirme tamamlanamadı. Disk alanını ve dosya sayısını kontrol et.";
+                else saved(t,id);
+            }else if(response.download){
                 t->file=http_take_file();
                 if(t->file){
                     filename(t);t->preview_pending=true;
@@ -276,7 +301,7 @@ static void complete(WebTab *t){
             }
         }
     }
-    http_cancel();fetching=NULL;dirty=true;
+    download_cancel();http_cancel();fetching=NULL;dirty=true;
 }
 void web_tick(void){
     render_images();
@@ -285,10 +310,21 @@ void web_tick(void){
         else for(int i=0;i<web_count;i++)if(tabs[i]->queued){fetching=tabs[i];break;}
         if(!fetching){next_image();return;}
         fetching->queued=false;
-        http_begin(&fetching->reply.addr);
+        /* Only explicit document loads can offer a large file. Inline
+         * images stay on the bounded preview path, with no disk access. */
+        if(http_begin(&fetching->reply.addr)&&volume&&!fs_failed&&!fs_locked&&fs_store_capacity())
+            http_offer_limit(FS_FILE_LIMIT);
     }
     if(http_loading())http_pump();
     if(fetch_image){if(!http_loading())complete_image();return;}
     if(!http_loading())complete(fetching);
-    else if(response.phase!=fetching->reply.phase){fetching->reply.phase=response.phase;dirty=true;}
+    else if(response.phase==HTTP_OFFER){
+        if(fetching->reply.phase!=HTTP_OFFER){
+            fetching->reply=response;fetching->reply.body=NULL;
+            filename(fetching);dirty=true;
+        }
+    }else if(response.streamed){
+        fetching->reply.received=response.received;
+        if(now-progress_shown>=100){progress_shown=now;dirty=true;}
+    }else if(response.phase!=fetching->reply.phase){fetching->reply.phase=response.phase;dirty=true;}
 }

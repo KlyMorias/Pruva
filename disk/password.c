@@ -34,7 +34,7 @@ bool password_cancel(void){
 }
 bool password_begin(const VaultKey *old,const VaultKey *next,bool confirmed){
     if(r||password.phase==PW_RESTART||!confirmed||!old||!next||!volume||fs_locked||
-       !fs_encrypted||fs_failed||fs_dirty||exchange_busy()||!fs_unlock(old)||
+       !fs_encrypted||fs_failed||fs_dirty||transfer_busy()||!fs_unlock(old)||
        !memcmp(old->salt,next->salt,16)||secure_equal(old->bytes,next->bytes,32))return false;
     if(!disk_existing(volume,payload->uuid))return false;
     r=page_acquire(sizeof *r);

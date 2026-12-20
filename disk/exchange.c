@@ -80,6 +80,7 @@ static u8 directory[32*512] ALIGN(512);
 static u8 outgoing_data[FS_CHUNK] ALIGN(4096);
 const char *exchange_outgoing(void){return outgoing.owner?outgoing.name:NULL;}
 bool exchange_busy(void){return writer.owner!=NULL||outgoing.owner!=NULL||exchange_group_name()!=NULL;}
+bool transfer_busy(void){return exchange_busy()||!store_idle();}
 u32 exchange_percent(void){
     if(exchange_group_name())return collection_percent();
     ShareWrite *t=&outgoing;
@@ -182,7 +183,7 @@ int exchange_detect(const char *name,const u8 *buf,u32 n){
 }
 const char *exchange_begin(Fat *v,const FatItem *f,int *saved){
     *saved=-1;
-    if(exchange_busy())return "Önce mevcut aktarımın tamamlanmasını bekle.";
+    if(transfer_busy())return "Önce mevcut aktarımın tamamlanmasını bekle.";
     if(!f||f->directory||!valid_name(f->name))return "Dosya seç.";
     int type=exchange_kind(f->name);
     u32 n=f->bytes;
@@ -244,7 +245,7 @@ static bool ready_share(void){
 }
 static const char *failed="Yazma doğrulanamadı. Paylaşım bölümünü kontrol et.";
 static const char *share_start(const char *name,const char *ext,u32 length,int id){
-    if(exchange_busy())return "Önce mevcut aktarımın tamamlanmasını bekle.";
+    if(transfer_busy())return "Önce mevcut aktarımın tamamlanmasını bekle.";
     const char *corrupt="Paylaşım bölümü tutarsız. İşlem durduruldu.";
     if(!ready_share())return "Kurulu diskte doğrulanmış bir PRUVAPAY bölümü gerekli.";
     DiskPlan plan=disk_plan(volume);
