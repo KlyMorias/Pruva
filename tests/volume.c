@@ -464,8 +464,21 @@ static void check_care(const VaultKey *key){
     skip_flush=flushes+1;care_until(CARE_ERROR);skip_flush=0;
     assert(fs_failed&&state.objects[ids[1]].area.lba==old&&store_idle());
     remount(key);assert(fs_generation==generation&&state.objects[ids[1]].area.lba==old);
-    assert(care_begin(true,true));care_until(CARE_DONE);
-    assert(care.verified==3&&care.moved==3&&fs_generation==generation+2&&store_idle());
+    assert(care_begin(true,true));care_until(CARE_PUBLISH);
+    if(key){
+        /* Lose the second bank midway through a refresh. The first one
+         * must already locate every new extent, including shared copies. */
+        skip_flush=flushes+3;care_until(CARE_ERROR);skip_flush=0;
+        assert(care.verified==3&&care.moved==3&&fs_generation==generation+1&&fs_failed);
+        remount(key);
+        assert(fs_generation==generation+1&&state.objects[ids[1]].area.lba<old);
+        assert(care_space(&s)&&s.retained==9*FS_CHUNK&&!s.moves);
+        assert(care_begin(true,true));care_until(CARE_DONE);
+    }else{
+        care_until(CARE_DONE);
+        assert(care.verified==3&&care.moved==3);
+    }
+    assert(fs_generation==generation+2&&store_idle());
     remount(key);
     assert(care_space(&s)&&!s.retained&&!s.moves&&s.shared==1&&s.largest==s.capacity-s.used);
     assert(!care_begin(true,true)&&fs_check_committed());

@@ -1,5 +1,7 @@
 """Exercise the profile checker and copy-on-write defragmenter in QEMU."""
 import hashlib
+import mmap
+import struct
 import re
 import shutil
 import subprocess
@@ -86,6 +88,36 @@ def fixture(bus, disk, card):
         return expected
 
 
+def damaged(label, bus, disk):
+    # Flip a byte in B.bin on a disposable copy. Locate the exact first
+    # store record by trailer fields, rather than assuming a partition LBA.
+    copy = disk.parent / 'damaged.raw'
+    shutil.copyfile(disk, copy)
+    with copy.open('r+b') as stream, mmap.mmap(stream.fileno(), 0) as data:
+        trailer = -1
+        while True:
+            trailer = data.find(b'PRVOBJ01', trailer + 1)
+            assert trailer >= 0, 'Missing data record'
+            if trailer % 512 == 0 and struct.unpack_from('<4I', data, trailer+40) == (
+                    0, SIZES[1] * BLOCK - 7, BLOCK, 0):
+                break
+        assert trailer >= BLOCK
+        data[trailer - BLOCK + 433] ^= 1
+    before = digest(copy)
+    with Desk(label + '-damaged', source=None, **opts(bus, copy)) as v:
+        v.ready()
+        open_care(v)
+        v.key('f6', .36)
+        v.key('spc', .28)
+        v.key('ret', .45)
+        v.wait('Care: stopped pack=1 verified=0 moved=0', 15)
+        assert 'PruvaFS: saved' not in v.read() and 'PANIC' not in v.read()
+        v.clean_shot('warning')
+    assert before == digest(copy), 'Modified the damaged disk'
+    copy.unlink()
+    print('PASS', bus, 'damaged file stopped reorganization before first write', flush=True)
+
+
 def test(bus):
     label = 'care' if bus == 'sata' else 'care-' + bus
     folder = WORK / (label + '-data')
@@ -98,6 +130,7 @@ def test(bus):
     shutil.copyfile(WORK / (label + '-install.raw'), disk)
     expected = fixture(bus, disk, card)
     assert digest(card) == original
+    damaged(label, bus, disk)
     baseline = digest(disk)
     with Desk(label + '-check', source=None, **opts(bus, disk)) as v:
         v.ready()
