@@ -67,6 +67,9 @@ python3 tests/care.py sata nvme4k
 python3 tests/downloads.py
 python3 tests/downloads.py --trusted
 python3 tests/hid_vm.py --all
+python3 tests/keyburst.py --all
+python3 tests/classic.py
+python3 tests/companion.py
 python3 tests/blocks.py --vm
 python3 tests/exfat.py --native4k
 python3 tests/writer.py
@@ -75,6 +78,10 @@ python3 tests/recorder.py
 ~~~
 
 `tests/native_disk.py` sıfırdan iki 384 MiB sanal diske kurar. QEMU cihazları, NVMe ve modern VirtIO üzerinden doğrudan 4096 baytlık mantıksal sektör sunar. Üst ve alt GPT tablolarını bağımsız olarak okur, FAT bölümlerini standart araçlarla denetler ve dışa aktarma ile onarımı dener. `tests/install.py sata512e ide512e` mantıksal 512, fiziksel 4096 baytlık aygıtlarla çalışır. QEMU’nun IDE aygıtı yerel 4096 baytlık mantıksal sektör sunmaz. ATA IDENTIFY ayrıştırıcısı için `make check-blocks` kullanılır.
+
+### Klavye ve USB
+
+`make check-hid` HID raporlarını ve farklı USB hızlarının aynı zamanlama listesinde birlikte bulunmasını denetler. `python3 tests/keyburst.py --all` BIOS ve UEFI ile xHCI, EHCI, OHCI ve UHCI sanal denetleyicilerini PS/2 kapalıyken sınar. Notlar içine Türkçe karakterler, yeni satır ve tekrarlanan tuşlar gönderir. Kaydedileni PRUVAPAY üzerinden dışarı aktarır ve ana makinede mtools ile bayt bayt karşılaştırır. Dört sanal makineyi birlikte çalıştırmak için `--jobs 4`, tek bir denetleyici için örneğin `--bus ehci` kullanılabilir. `--bus ps2` ayrı bir karşılaştırmadır. TCG aşırı yoğunken ana makineden gelen tuşların zamanlaması da etkilenebilir. Mevcut bir kurulum yalnızca aynı yazılım sürümü için `--reuse` ile kullanılır.
 
 ### Pusula indirmeleri
 
