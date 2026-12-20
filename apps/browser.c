@@ -1,0 +1,294 @@
+/* Each tab owns its document, scroll position, selection and history.
+ * There is one HTTP transport. Explicit navigations are queued, and the
+ * UI remains responsive if the user switches tabs during a request. */
+#include "pusula.h"
+#include "exchange.h"
+
+static WebTab store[MAX_TABS],*fetching;
+WebTab *tabs[MAX_TABS],*tab;
+int web_count;
+
+/* The optional queue is per document, never remembered as an origin
+ * permission. A new navigation always takes priority. Picture requests
+ * never follow redirects or offer a file for download. */
+enum { WEB_PREVIEWS=16*1024*1024 };
+static int fetch_image,decode_image;
+static WebTab *decoding;
+static Raster raster;
+static u32 held;
+static void cancel_image(void){
+    if(fetch_image){http_cancel();fetching=NULL;fetch_image=0;}
+}
+static void cancel_decode(void){
+    if(decoding){raster_end(&raster);decoding=NULL;decode_image=0;}
+}
+void web_pictures(void){
+    if(!tab->page||!tab->page->images){toast(S_IMAGE,"Sayfada aynı siteden gösterilebilecek görsel yok.");return;}
+    tab->pictures=!tab->pictures;
+    if(!tab->pictures){
+        if(fetching==tab)cancel_image();
+        if(decoding==tab&&decode_image)cancel_decode();
+    }
+    tab->reflow=0;dirty=true;
+    logf_("Pusula: inline=%d candidates=%d\n",tab->pictures,tab->page->images);
+}
+static void clear_document(WebTab *t){
+    if(decoding==t)cancel_decode();
+    if(fetching==t)cancel_image();
+    for(int i=1;i<=t->finished;i++){
+        RasterImage *b=t->inline_image+i;
+        if(b->pixels){
+            held-=align_up(b->width*b->height*4,4096);
+            page_release(b->pixels);
+        }
+        *b=(RasterImage){0};
+    }
+    t->finished=t->received=0;
+    t->pictures=t->preview_pending=false;
+    if(t==fetching){http_cancel();fetching=NULL;}
+    if(t->page)page_release(t->page);
+    if(t->preview)page_release(t->preview);
+    if(t->file)page_release(t->file);
+    t->file=NULL;t->page=NULL;t->preview=NULL;t->width=t->height=0;
+    t->queued=t->find=t->find_all=false;
+    t->query_pos=t->scroll=t->extent=t->reflow=t->redirects=0;
+    t->control=0;t->draft[0]=0;
+    t->link=0;t->match=(Search){0};t->query[0]=t->filename[0]=0;t->saved=-1;
+    t->reply=(Response){0};t->problem=NULL;
+}
+static void queue(WebTab *t,const Address *address){
+    cancel_image();
+    t->reply=(Response){.addr=*address,.phase=HTTP_RESOLVING};
+    t->queued=true;
+}
+void web_load(const char *url,bool add){
+    WebTab *t=tab;
+    Address address;
+    bool online=*url!=0;
+    if(online&&!parse_url(&address,url)){
+        toast(S_WARNING,"Geçerli bir web adresi gir.");
+        t->focus=t->select_all=true;t->caret=strlen(t->field);
+        return;
+    }
+    clear_document(t);
+    if(online)COPY(t->field,address.url);else t->field[0]=0;
+    if(add&&strcmp(t->field,t->history[t->index_now])){
+        if(t->index_now==COUNT(t->history)-1){
+            memmove(t->history,t->history+1,sizeof(t->history)-sizeof(t->history[0]));
+            t->index_now--;
+        }
+        COPY(t->history[++t->index_now],t->field);t->count=t->index_now+1;
+    }
+    t->focus=!online;t->select_all=false;
+    t->caret=strlen(t->field);
+    if(online)queue(t,&address);
+    dirty=true;
+}
+int web_index(void){
+    for(int i=0;i<web_count;i++)if(tabs[i]==tab)return i;
+    return -1;
+}
+void web_select(int index){
+    if(web_count){
+        tab=tabs[(index+web_count)%web_count];dirty=true;
+        if(fetch_image&&fetching!=tab)cancel_image();
+        logf_("Pusula: tab=%d count=%d\n",web_index()+1,web_count);
+    }
+}
+void web_add(const char *url){
+    if(web_count>=MAX_TABS){toast(S_INFO,"En fazla altı sekme açabilirsin.");return;}
+    for(int i=0;i<MAX_TABS;i++)if(!store[i].open){
+        store[i]=(WebTab){.open=true,.count=1,.saved=-1};
+        tabs[web_count++]=store+i;
+        web_select(web_count-1);web_load(url,true);return;
+    }
+}
+void web_remove(int index){
+    if(index<0||index>=web_count)return;
+    if(web_count==1){close_app(APP_WEB);return;}
+    WebTab *t=tabs[index];bool was_active=t==tab;
+    clear_document(t);secure_erase(t,sizeof *t);
+    --web_count;
+    memmove(tabs+index,tabs+index+1,(web_count-index)*sizeof *tabs);
+    tabs[web_count]=NULL;
+    web_select(was_active?min(index,web_count-1):web_index());
+}
+void web_close(void){
+    for(int i=0;i<web_count;i++){
+        clear_document(tabs[i]);secure_erase(tabs[i],sizeof *tab);
+        tabs[i]=NULL;
+    }
+    tab=fetching=NULL;web_count=0;
+}
+void web_begin(int arg){
+    (void)arg;
+    if(!web_count)web_add("");
+}
+static void redirect(WebTab *t,const Response *r){
+    Address next;
+    if(++t->redirects>5||!resolve_url(&next,&r->addr,r->redirect)){
+        t->problem="Sunucunun yönlendirmesi geçersiz.";return;
+    }
+    if(r->addr.secure&&!next.secure){
+        t->problem="Şifresiz bir sayfaya yönlendirme engellendi.";return;
+    }
+    bool upgrade=!r->addr.secure&&r->addr.port==80&&next.secure&&next.port==443;
+    if(strcmp(r->addr.host,next.host)||(!upgrade&&
+       (r->addr.secure!=next.secure||r->addr.port!=next.port))){
+        if(!t->focus){
+            COPY(t->field,next.url);t->focus=t->select_all=true;t->caret=strlen(t->field);
+        }
+        t->problem="Yeni adresi üst çubuktan incele. Devam için Enter’a bas.";return;
+    }
+    COPY(t->history[t->index_now],next.url);
+    if(!t->focus){COPY(t->field,next.url);t->caret=strlen(t->field);}
+    queue(t,&next);
+}
+/* Do not trust remote filenames or relative path components. An unrecognized
+ * MIME type stays a .bin file. We never install or launch a download. */
+static void filename(WebTab *t){
+    const char *a=t->reply.addr.path,*q=a,*dot=NULL;
+    while(*q&&*q!='?'&&*q!='#'){
+        if(*q=='/'){a=q+1;dot=NULL;}
+        if(*q=='.')dot=q;
+        q++;
+    }
+    if(dot)q=dot;
+    int n=0;
+    while(a<q&&n<50){
+        char ch=*a++;
+        if((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='_'||ch=='-')t->filename[n++]=ch;
+        else if(n&&t->filename[n-1]!='_')t->filename[n++]='_';
+    }
+    t->filename[n]=0;
+    if(!n)COPY(t->filename,"İndirme");
+    CAT(t->filename,*t->reply.suffix?t->reply.suffix:".bin");
+}
+static void publish(WebTab *t,int index,RasterImage bitmap){
+    if(index){
+        if(bitmap.pixels){
+            u32 size=align_up(bitmap.width*bitmap.height*4,4096);
+            if(size>WEB_PREVIEWS-held){page_release(bitmap.pixels);bitmap=(RasterImage){0};}
+            else{held+=size;t->received++;}
+        }
+        t->inline_image[index]=bitmap;
+        t->finished=index;
+        t->reflow=0;
+        logf_("Pusula: pictures complete=%d shown=%d of=%d\n",index,t->received,t->page->images);
+    }else{
+        t->preview=bitmap.pixels;t->width=bitmap.width;t->height=bitmap.height;
+        t->preview_pending=false;
+        logf_("Pusula: file ready bytes=%d preview=%d\n",t->reply.length,t->preview!=NULL);
+    }
+    dirty=true;
+}
+static void decode(WebTab *t,int index,const void *data,u32 length){
+    if(!raster_begin(&raster,data,length,index?660:960,index?372:540)){
+        publish(t,index,(RasterImage){0});return;
+    }
+    decoding=t;
+    decode_image=index;
+}
+static void render_images(void){
+    if(decoding){
+        RasterImage bitmap={0};
+        if(!raster_poll(&raster,&bitmap))return;
+        publish(decoding,decode_image,bitmap);
+        decoding=NULL;decode_image=0;
+    }
+    if(tab&&tab->preview_pending)decode(tab,0,tab->file,tab->reply.length);
+    else for(int i=0;i<web_count;i++)if(tabs[i]->preview_pending){
+        WebTab *t=tabs[i];
+        decode(t,0,t->file,t->reply.length);break;
+    }
+}
+static void next_image(void){
+    if(!tab||decoding||!tab->pictures||!tab->page||tab->finished==tab->page->images)return;
+    int index=tab->finished+1;
+    Address address;
+    Address *base=&tab->reply.addr;
+    if(held>=WEB_PREVIEWS||!parse_url(&address,tab->page->source[index])||
+       address.port!=base->port||address.secure!=base->secure||strcmp(address.host,base->host)){
+        publish(tab,index,(RasterImage){0});return;
+    }
+    fetching=tab;fetch_image=index;
+    http_begin(&address);
+}
+static void complete_image(void){
+    bool accepted=response.phase==HTTP_READY&&response.download&&response.body&&
+        response.length>0&&response.length<=4*1024*1024&&!response.redirect[0]&&
+        (!strcmp(response.suffix,".jpg")||!strcmp(response.suffix,".png"));
+    if(accepted)decode(fetching,fetch_image,response.body,response.length);
+    else publish(fetching,fetch_image,(RasterImage){0});
+    cancel_image();
+}
+static bool store_file(int index,const char *value){
+    if(index!=web_index()||!tab->file||!valid_name(value)){
+        modal_error("Dosya adı geçersiz.");return false;
+    }
+    char name[FS_NAME];
+    u32 len=tab->reply.length;
+    int type=exchange_detect(value,tab->file,len);
+    if(type==NODE_PROGRAM||type==NODE_SONG)type=NODE_BINARY;
+    int parent=(type==NODE_PICTURE||type==NODE_VIDEO)?FS_PICTURES:type==NODE_AUDIO?FS_MUSIC:FS_DOCS;
+    if(!fs_spare_name(parent,value,name)){modal_error("Klasörde uygun bir ad bulunamadı.");return false;}
+    int id=fs_create(parent,type,name);
+    if(id<0||!fs_write(id,tab->file,len)){
+        if(id>=0){fs_trash(id);fs_remove(id);}
+        modal_error("Kopya oluşturulamadı. Disk alanını kontrol et.");return false;
+    }
+    tab->saved=id;tab->saved_version=file_revision[id];
+    logf_("Pusula: saved file id=%d type=%d bytes=%u\n",id,type,len);
+    if(volume&&!fs_save())toast(S_WARNING,"Dosya bellekte kaldı. Disk kaydı başarısız.");
+    else{
+        char info[120];FMT(info,"%s  /  %s",node(parent)->name,name);
+        toast(S_CHECK,info);
+    }
+    dirty=true;
+    return true;
+}
+void web_keep_file(void){
+    if(!tab->file)return;
+    const char *info=tab->reply.addr.secure?"Yeni bir kopya eklenecek. Mevcut dosyaların üzerine yazılmaz.":
+        "Kaynak şifresiz HTTP kullanıyor. Yalnızca güvendiğin dosyaları kaydet.";
+    prompt("Dosyayı kaydet",info,tab->filename,"Kaydet",web_index(),store_file);
+}
+static void complete(WebTab *t){
+    if(response.phase==HTTP_IDLE){
+        t->problem="Bağlantı ayarı değişti. Sayfayı yeniden yükle.";
+        t->reply.phase=HTTP_ERROR;
+    }else{
+        t->reply=response;t->reply.body=NULL;
+        if(response.phase==HTTP_READY){
+            if(*response.redirect)redirect(t,&response);
+            else if(response.download){
+                t->file=http_take_file();
+                if(t->file){
+                    filename(t);t->preview_pending=true;
+                }else t->problem="Dosya için yeterli bellek yok.";
+            }else{
+                t->page=page_acquire(sizeof *t->page);
+                if(!t->page)t->problem="Belge için yeterli bellek yok.";
+                else {
+                    read_article(t->page,&response);
+                    logf_("Reader: %d words, %d links\n",t->page->count,t->page->nlinks);
+                }
+            }
+        }
+    }
+    http_cancel();fetching=NULL;dirty=true;
+}
+void web_tick(void){
+    render_images();
+    if(!fetching){
+        if(tab&&tab->queued)fetching=tab;
+        else for(int i=0;i<web_count;i++)if(tabs[i]->queued){fetching=tabs[i];break;}
+        if(!fetching){next_image();return;}
+        fetching->queued=false;
+        http_begin(&fetching->reply.addr);
+    }
+    if(http_loading())http_pump();
+    if(fetch_image){if(!http_loading())complete_image();return;}
+    if(!http_loading())complete(fetching);
+    else if(response.phase!=fetching->reply.phase){fetching->reply.phase=response.phase;dirty=true;}
+}

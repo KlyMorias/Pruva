@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="128" height="128">
+<defs><linearGradient id="p" x2=".22" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#f5f4ed"/></linearGradient>
+<linearGradient id="clip" x2="0" y2="1"><stop stop-color="#ffc724"/><stop offset="1" stop-color="#e18d04"/></linearGradient></defs>
+<rect x="13" y="16" width="74" height="75" rx="10" fill="#873e00" opacity=".26"/>
+<rect x="13" y="12" width="74" height="74" rx="10" fill="url(#p)" stroke="#fff" stroke-width="1.2"/>
+<path fill="#f9deb0" d="M14 29H86V38H14Z"/>
+<path fill="url(#clip)" d="M12 22Q12 11 23 11H77Q88 11 88 22V34H12Z"/>
+<path stroke="#fff3bc" stroke-width="1.8" fill="none" d="M13 23Q13 12 24 12H76Q87 12 87 23"/>
+<path d="M26 32V86" stroke="#eb916d" stroke-width="1.5" opacity=".72"/>
+<path d="M14 49H86M14 64H86M14 79H84" stroke="#a2aeb5" stroke-width="1.3"/>
+<path stroke="#a05901" stroke-width="3.8" stroke-linecap="round" d="M27 18V24M50 18V24M73 18V24"/>
+<path stroke="#fffde7" stroke-width="4.2" stroke-linecap="round" d="M27 12V20M50 12V20M73 12V20"/>
+</svg>

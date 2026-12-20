@@ -1,0 +1,29 @@
+PRUVA 0.1  /  x86-64  /  Geliştirici önizlemesi
+
+Önce sanal makinede dene. Windows, macOS veya Linux için bir program
+değildir. ISO'yu sanal optik sürücüye bağla ve bu sürücüden başlat.
+
+Önerilen ilk deneme
+  • 64 bit sanal makine, 512 MiB veya daha fazla RAM, standart VGA.
+  • BIOS ya da imzasız EFI uygulamasına izin veren x64 UEFI.
+  • İlk denemede sanal disk ve ağ kartı gerekmiyor.
+  • Enter ile masaüstünü aç. F1 ile Kılavuz'a bak.
+  • Ctrl + Boşluk ile uygulamaları ve dosyalarını ara.
+
+Kurulum istiyorsan yalnızca yeni, tamamen boş bir sanal disk bağla.
+256 MiB veya 512 MiB SATA disk yeterlidir. F2 ile kurulumu aç.
+Diskin tamamı taranır. Son onaydan sonra bölüm tablosu yazılır.
+Kurulum bitince sanal makineyi kapat, ISO'yu çıkar, diskten başlat.
+PruvaFS kullanıcı alanı bu önizlemede 15 MiB ile sınırlıdır.
+
+Gerçek bilgisayar üzerinde denenmedi. Ana bilgisayarının disklerini
+ve önemli verilerini riske atma. Deneme oturumunun içeriği bellektedir.
+Kişiselleştirme ekranında F5 ile isteğe bağlı parola eklenir.
+En az 12 karakterli bir deneme parolası kullan. Parola sıfırlanamaz.
+Şifreleme yalnızca PruvaFS kullanıcı alanını kapsar. RDRAND gerekir.
+Bu sürüm güvenlik incelemesinden geçmedi. Hassas bilgilerini girme.
+Win + L ekranı kilitler. Parolasız oturum Enter ile açılır.
+PRUVAPAY dışa aktardığın dosyaları şifresiz saklar.
+
+LISANS.TXT kullanılan bağımsız bileşenlerin bildirimlerini içerir.
+Kaynak paketi derleme adımlarını, donanım listesini ve sınamaları içerir.

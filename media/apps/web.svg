@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="128" height="128">
+<defs>
+<radialGradient id="o" cx=".33" cy=".16" r=".92"><stop stop-color="#adebff"/><stop offset=".28" stop-color="#39baff"/><stop offset=".73" stop-color="#1265dc"/><stop offset="1" stop-color="#003785"/></radialGradient>
+<linearGradient id="a" x2=".3" y2="1"><stop stop-color="#ffbd72"/><stop offset=".72" stop-color="#ff5b37"/><stop offset="1" stop-color="#bf242c"/></linearGradient>
+</defs>
+<circle cx="50" cy="52" r="42" fill="#062f79" opacity=".42"/>
+<circle cx="50" cy="49" r="42" fill="url(#o)" stroke="#fff" stroke-width="3"/>
+<g stroke="#e6fbff" opacity=".94" stroke-width="2" fill="none">
+<path id="m" d="M50 10v8M50 80v8M11 49h8M81 49h8"/>
+<use href="#m" transform="rotate(45 50 49)"/>
+<path id="s" d="M50 10v4M50 84v4M11 49h4M85 49h4"/>
+<use href="#s" transform="rotate(15 50 49)"/><use href="#s" transform="rotate(30 50 49)"/>
+<use href="#s" transform="rotate(60 50 49)"/><use href="#s" transform="rotate(75 50 49)"/>
+</g>
+<path d="M74 19L63 61 26 84 37 43Z" opacity=".38" fill="#012464"/>
+<path d="M74 16L63 58 26 82 37 40Z" fill="#fff"/>
+<path d="M26 82L63 58 50 49Z" fill="#b3d8f5"/>
+<path d="M74 16L63 58 37 40Z" fill="url(#a)"/>
+<path d="M74 16L50 49 37 40Z" fill="#ff9578"/>
+<circle fill="#fbffff" stroke="#15437b" stroke-width="2" cx="50" cy="49" r="4.7"/>
+</svg>

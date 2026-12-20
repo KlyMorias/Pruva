@@ -1,0 +1,24 @@
+/out/
+/.work/
+__pycache__/
+*.pyc
+
+# Only media/Pruva.pdf is a build input. The standalone copy is generated.
+/tmp/
+/output/
+/build/
+*.iso
+*.img
+*.raw
+*.qcow2
+*.vdi
+*.vmdk
+*.ova
+*.bundle
+*.log
+*.key
+*.p12
+.env
+.env.*
+.venv/
+.DS_Store

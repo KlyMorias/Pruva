@@ -1,0 +1,30 @@
+"""Use the desktop, file manager and real emulated HID keyboard."""
+from interact import Desk
+
+def test():
+    with Desk('files') as v:
+        v.ready();v.key('ret',.5);v.key('meta_l-e',.6)
+        v.wait('Window open: Dosyalar arg=0',8)
+        v.clean_shot('home')
+        v.key('home',.26);v.key('ret',.38)
+        v.key('home',.26);v.key('ctrl-c',.31);v.key('ctrl-v',.45)
+        v.wait('Files: copy count=1 target=1',6)
+        v.key('home',.28);v.key('shift-down',.32)
+        v.key('ctrl-x',.28);v.key('alt-up',.33);v.key('home',.28);v.key('down',.28);v.key('ret',.4)
+        v.key('ctrl-v',.43)
+        v.wait('Files: move count=2 target=4',6)
+        v.key('home',.26);v.key('alt-ret',.36);v.shot('details')
+        v.key('esc',.32);v.key('alt-left',.4);v.key('ctrl-f',.33);v.text('notum')
+        v.shot('find',.42)
+        v.key('ret',.56);v.wait('Window open: Notlar',5)
+        v.key('alt-f4',.45);v.key('esc',.32);v.key('alt-right',.45)
+        v.key('ctrl-a',.42);v.key('delete',.41)
+        v.wait('Files: trash count=2',5)
+        v.click(393,505);v.key('ctrl-a',.33);v.key('ret',.45)
+        v.wait('Files: restore count=2',6)
+        v.key('alt-left',.33);v.key('ctrl-shift-n',.3);v.text('Proje');v.key('ret',.6)
+        v.key('home',.33);v.key('esc',.25)
+        v.clean_shot('report')
+        print(v.read()[-470:])
+    print('Files: multi-select, copy, move, details, search, navigation, delete and restore: PASS')
+if __name__=='__main__':test()

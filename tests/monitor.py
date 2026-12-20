@@ -1,0 +1,25 @@
+"""Sample running windows, CPU activity and the emulated PCI tree."""
+from interact import Desk
+def run():
+    with Desk('monitor',chipset='q35') as v:
+        v.ready()
+        v.key('ret',.6)
+        v.key('meta_l-e',.5)
+        v.wait('Window open: Dosyalar',5)
+        v.launch('yör')
+        v.wait('Task first frame:',9)
+        v.key('ctrl-shift-esc',.9)
+        v.wait('Window open: Sistem İzleyici',6)
+        v.clean_shot('overview')
+        v.key('3',.5);v.clean_shot('hardware')
+        v.key('end',.6);v.shot('pci')
+        v.key('2',.5);v.clean_shot('apps')
+        v.key('home');v.key('delete',.5)
+        v.wait('Window closed: Dosyalar',6)
+        v.key('1',.7)
+        v.clean_shot('load')
+        v.key('alt-f4',.35)
+        v.key('alt-f4',.5)
+        assert 'Task released' in v.read()
+        print(v.read()[-480:])
+if __name__=='__main__':run()

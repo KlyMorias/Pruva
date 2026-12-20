@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="128" height="128">
+<defs>
+<linearGradient id="sky" x1=".4" x2=".62" y2="1"><stop stop-color="#0975c2"/><stop offset=".48" stop-color="#82deef"/><stop offset="1" stop-color="#e5ffda"/></linearGradient>
+<linearGradient id="shore" x2=".4" y2="1"><stop stop-color="#27c9a8"/><stop offset="1" stop-color="#04635d"/></linearGradient>
+<linearGradient id="gold" x2=".8" y2="1"><stop stop-color="#fff1a5"/><stop offset=".94" stop-color="#ff8d43"/></linearGradient>
+</defs>
+<g transform="rotate(-10 50 51)"><rect x="14" y="14" width="67" height="69" rx="11" fill="#073354" opacity=".3"/><rect x="12" y="11" width="68" height="66" rx="10" fill="#fff"/>
+<rect x="16" y="15" width="60" height="58" rx="7" fill="url(#gold)"/></g>
+<g transform="rotate(8 53 53)">
+<rect x="19" y="24" width="71" height="66" rx="10" opacity=".22" fill="#043268"/>
+<rect x="19" y="19" width="71" height="66" rx="10" fill="#fff"/>
+<rect x="23" y="23" width="63" height="57" rx="6" fill="url(#sky)"/>
+<circle cx="68" cy="38" r="9" fill="#fffad1"/>
+<path d="M23 57L37 40C39 37 42 37 45 40L67 66H23Z" fill="#f3fdff"/>
+<path d="M23 57L32 46L40 51L46 47L68 66H23Z" fill="#4e94bc"/>
+<path d="M23 61Q35 53 53 60T86 49V73Q86 80 80 80H29Q23 80 23 73Z" fill="#79deb0"/>
+<path d="M23 72C37 71 60 50 86 53V73Q86 80 80 80H29Q23 80 23 73Z" fill="url(#shore)"/>
+</g></svg>
