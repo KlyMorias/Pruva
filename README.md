@@ -33,4 +33,4 @@ Derleme çıktıları `out/Pruva.iso` ve `out/Pruva.img` dosyalarıdır. Depo t�
 
 ## Lisanslar
 
-Dahil edilen bileşenlerin lisansları [third_party](third_party/) ve [media/fonts](media/fonts/) dizinlerindedir. [Bildirim betiği](scripts/notices.py) bunları medyadaki LISANS.TXT dosyasında toplar. Projeye özgü kod ve görseller için ayrıca bir açık kaynak lisansı seçilmedi.
+Dahil edilen bileşenlerin lisansları [third_party](third_party/) ve [media/fonts](media/fonts/) dizinlerindedir. [Bildirim betiği](scripts/notices.py) bunları medyadaki LISANS.TXT dosyasında toplar. Projeye özgü kod [MIT lisansı](LICENSE) ile lisanslanmıştır. Projeye özgü görseller için ayrıca açık kaynak lisansı seçilmedi.
