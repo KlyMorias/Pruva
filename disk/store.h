@@ -8,6 +8,9 @@ void store_snapshot(State *disk_state);
 bool store_validate(const Drive *d,const State *tree,bool portable);
 /* Hold already staged replacement extents out of first-fit allocation. */
 void store_protect(const Extent *staged);
+bool store_idle(void);
+u32 store_stride(const Drive *d);
+bool fs_check_committed(void);
 bool store_write(int id,u32 bytes,FsReader read,void *context,Extent *out);
 const u8 *store_all(int id);
 bool store_read(int id,u32 offset,u8 *dest,u32 bytes);
@@ -26,6 +29,8 @@ typedef struct {
     bool failed;
 } StoreTxn;
 bool store_begin(StoreTxn *t,u32 bytes,bool background);
+/* Relocations use an exact, independently range-checked destination. */
+bool store_relocate(StoreTxn *t,u32 bytes,u64 lba);
 bool store_advance(StoreTxn *t,FsReader source,void *context);
 bool store_finish(StoreTxn *t,Extent *e);
 void store_cancel(StoreTxn *t);

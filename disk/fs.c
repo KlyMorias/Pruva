@@ -42,7 +42,6 @@ u8 fs_salt[16];
 static u8 volume_id[16];
 static u64 save_at;
 static const char *defaults[]={"Ana Klasör","Belgeler","Resimler","Müzik","Masaüstü","Çöp Kutusu","Pruva","Gece"};
-static bool valid_state(Drive *d);
 static int padded(u32 n){return (n+511)/512;}
 
 void fs_change(void){
@@ -152,19 +151,38 @@ void fs_init(void){
     fresh();
     logf_("PruvaFS: RAM session%s\n",fs_failed?" (disk not mounted)":"");
 }
-static bool load_generation(Drive *d,int slot,const Header *h,const VaultKey *key){
+static bool read_generation(Drive *d,int slot,const Header *h,const VaultKey *key,u8 *root){
+    u8 *data=root+ROOT_N*512;
     u64 at=plan_data(disk_plan(d),d->profiles,active_profile)+slot*BANK;
     if(key&&memcmp(key->salt,h->salt,16))return false;
-    if(!disk_read(d,at+disk_plan(d).unit,ROOT_N,root_buf))return false;
+    if(!disk_read(d,at+disk_plan(d).unit,ROOT_N,root))return false;
     int sectors=padded(h->length);
-    if(sectors&&!disk_read(d,at+disk_plan(d).unit+ROOT_N,sectors,pool))return false;
+    if(sectors&&!disk_read(d,at+disk_plan(d).unit+ROOT_N,sectors,data))return false;
     if(key){
         Header copy=*h;copy.header_crc=0;
-        if(!vault_open(key,h->nonce,h->tag,root_buf,(ROOT_N+sectors)*512,
+        if(!vault_open(key,h->nonce,h->tag,root,(ROOT_N+sectors)*512,
             &copy,offsetof(Header,tag)))return false;
-    }else if(crc32(root_buf,sizeof(State))!=h->root_crc||crc32(pool,h->length)!=h->pool_crc)return false;
-    memcpy(&state,root_buf,sizeof state);
-    return state.used==h->length&&valid_state(d);
+    }else if(crc32(root,sizeof(State))!=h->root_crc||crc32(data,h->length)!=h->pool_crc)return false;
+    const State *saved=(const State *)root;
+    return saved->used==h->length&&fs_image_valid(d,saved,data,false);
+}
+/* Check the mounted generation on disk without replacing the live tree
+ * or using its cached copy. A failed check must never trigger a save. */
+bool fs_check_committed(void){
+    if(!volume||fs_dirty||fs_failed||fs_locked||volume_slot<0||volume_slot>1||
+       !disk_existing(volume,volume_id))return false;
+    Header h;
+    u8 id[16];profile_identity(id,volume_id,active_profile);
+    u64 at=plan_data(disk_plan(volume),volume->profiles,active_profile)+volume_slot*BANK;
+    if(!disk_read(volume,at,1,&h)||!check_header(&h,id,fs_encrypted)||
+       h.generation!=fs_generation||h.length!=state.used)return false;
+    size_t bytes=(ROOT_N+padded(h.length))*512;
+    u8 *scratch=page_acquire(bytes);
+    if(!scratch)return false;
+    bool ok=read_generation(volume,volume_slot,&h,fs_volume_key(),scratch)&&
+        !memcmp(scratch,&state,sizeof state)&&!memcmp(scratch+ROOT_N*512,pool,state.used);
+    secure_erase(scratch,bytes);page_release(scratch);
+    return ok;
 }
 static bool mount_with_key(Drive *d,const u8 uuid[16],const VaultKey *key){
     Header h[2]={0};bool ok[2]={0};
@@ -172,7 +190,8 @@ static bool mount_with_key(Drive *d,const u8 uuid[16],const VaultKey *key){
     if(first<0)return false;
     for(int tries=0;tries<2;tries++){
         int i=first^tries;
-        if(!ok[i]||!load_generation(d,i,&h[i],key))continue;
+        if(!ok[i]||!read_generation(d,i,&h[i],key,root_buf))continue;
+        memcpy(&state,root_buf,sizeof state);
         memcpy(volume_id,uuid,16);volume=d;volume_slot=i;fs_generation=h[i].generation;
         fs_recovered=tries||!ok[i^1];fs_failed=false;fs_dirty=false;
         if(key){session_key=*key;fs_encrypted=true;fs_locked=false;pending=NULL;}
@@ -306,7 +325,7 @@ bool fs_save(void){
         fs_failed=true;save_at=millis()+30000;logf_("PruvaFS: write failed, retaining previous snapshot\n");return false;
     }
     store_snapshot(&state);store_commit();
-    volume_slot^=1;fs_generation++;fs_dirty=false;fs_failed=false;
+    volume_slot^=1;fs_generation++;fs_dirty=false;fs_failed=false;fs_recovered=false;
     logf_("PruvaFS: saved generation=%lu used=%u\n",fs_generation,state.used);return true;
 }
 void fs_auto(void){if(volume&&fs_dirty&&millis()>=save_at)fs_save();}
@@ -603,7 +622,4 @@ bool fs_image_valid(Drive *d,const State *tree,const u8 *data,bool portable){
     }
     for(int j=0;j<MAX_BOOKMARKS;j++)if(!terminated(tree->bookmarks[j],sizeof tree->bookmarks[j]))return false;
     return total==tree->used;
-}
-static bool valid_state(Drive *d){
-    return fs_image_valid(d,&state,pool,false);
 }

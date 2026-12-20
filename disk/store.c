@@ -25,10 +25,11 @@ static u32 recent_rev,recent_index,cached_rev;
 static u8 *whole;
 /* The 512-byte trailer occupies a private physical sector. Never let
  * a short write share a 4Kn sector with an existing committed object. */
-static u32 stride(const Drive *d){return CHUNK_SECTORS-1+(d->logical_bytes==4096?8:1);}
+bool store_idle(void){return !pending_write&&!protected;}
+u32 store_stride(const Drive *d){return CHUNK_SECTORS-1+(d->logical_bytes==4096?8:1);}
 static u64 capacity(const Drive *d){
     if(!d||!valid_plan(disk_plan(d))||d->sectors<STORE_MIN||active_profile>=d->profiles||d->profiles>plan_limit(disk_plan(d)))return 0;
-    return (plan_end(disk_plan(d),d->profiles,active_profile)-plan_store(disk_plan(d),d->profiles,active_profile))/stride(d);
+    return (plan_end(disk_plan(d),d->profiles,active_profile)-plan_store(disk_plan(d),d->profiles,active_profile))/store_stride(d);
 }
 u64 fs_store_capacity(void){return capacity(volume)*FS_CHUNK;}
 bool fs_chunked(int id){return id>=FS_FIRST&&id<FS_MAX&&state.objects[id].area.chunks;}
@@ -59,13 +60,13 @@ void store_snapshot(State *snapshot){
 void store_commit(void){
     for(int i=0;i<FS_MAX;i++)live[i]=state.objects[i].area;
 }
-static u64 end(const Drive *d,Span a){return a.lba+(u64)a.chunks*stride(d);}
+static u64 end(const Drive *d,Span a){return a.lba+(u64)a.chunks*store_stride(d);}
 static bool valid(const Drive *d,Span a){
     if(!a.chunks)return !a.lba;
     if(!d)return false;
     u64 base=plan_store(disk_plan(d),d->profiles,active_profile);
-    if(a.reserved||a.lba<base||(a.lba-base)%stride(d))return false;
-    u64 index=(a.lba-base)/stride(d),total=capacity(d);
+    if(a.reserved||a.lba<base||(a.lba-base)%store_stride(d))return false;
+    u64 index=(a.lba-base)/store_stride(d),total=capacity(d);
     return index<total&&a.chunks<=total-index;
 }
 static bool overlap(const Drive *d,Span a,Span b){return a.lba<end(d,b)&&b.lba<end(d,a);}
@@ -97,8 +98,8 @@ bool store_validate(const Drive *d,const State *tree,bool portable){
 }
 /* First fit over the union of the working tree, current committed tree
  * and previous committed tree. No free-list updates can tear on power loss. */
-static bool reserve(Span *a,u32 n){
-    *a=(Span){.lba=plan_store(disk_plan(volume),volume->profiles,active_profile),.chunks=n};
+static bool reserve_at(Span *a,u32 n,u64 exact){
+    *a=(Span){.lba=exact?exact:plan_store(disk_plan(volume),volume->profiles,active_profile),.chunks=n};
     while(valid(volume,*a)){
         u64 from=a->lba;
         if(pending_write&&overlap(volume,*a,pending_write->file.area))a->lba=end(volume,pending_write->file.area);
@@ -108,6 +109,7 @@ static bool reserve(Span *a,u32 n){
                 if(scan[j].chunks&&overlap(volume,*a,scan[j]))a->lba=end(volume,scan[j]);
         }
         if(a->lba==from)return true;
+        if(exact)return false;
     }
     return false;
 }
@@ -121,7 +123,7 @@ u32 fs_max_stream(void){
     Span area;
     while(lo<hi){
         u32 mid=lo+(hi-lo+1)/2;
-        if(reserve(&area,mid))lo=mid;
+        if(reserve_at(&area,mid,0))lo=mid;
         else hi=mid-1;
     }
     return lo?lo*FS_CHUNK:(u32)min(FS_CHUNK-1,max(0,FS_CAP-1-(int)state.used));
@@ -140,18 +142,22 @@ static bool identity(Extent *ext,const VaultKey *key){
     for(int i=0;i<16;i+=4){u32 v=random32();memcpy(ext->identity+i,&v,4);}
     return true;
 }
-bool store_begin(StoreTxn *t,u32 bytes,bool background){
+static bool begin(StoreTxn *t,u32 bytes,bool background,u64 exact){
     if(!t||!volume||fs_failed||fs_locked||!bytes||bytes>FS_FILE_LIMIT||
        (background&&pending_write)||!disk_existing(volume,payload->uuid))return false;
     const VaultKey *key=fs_volume_key();
     if(fs_encrypted&&!key)return false;
     *t=(StoreTxn){.bytes=bytes,.owner=volume};
-    if(!reserve(&t->file.area,(bytes+FS_CHUNK-1)/FS_CHUNK)||!identity(&t->file,key)){
+    if(!reserve_at(&t->file.area,(bytes+FS_CHUNK-1)/FS_CHUNK,exact)||!identity(&t->file,key)){
         t->owner=NULL;return false;
     }
     br_sha256_init(&t->hash);
     if(background)pending_write=t;
     return true;
+}
+bool store_begin(StoreTxn *t,u32 bytes,bool background){return begin(t,bytes,background,0);}
+bool store_relocate(StoreTxn *t,u32 bytes,u64 lba){
+    return lba&&protected&&begin(t,bytes,true,lba);
 }
 static bool transaction_valid(StoreTxn *t){
     return t&&volume&&volume==t->owner&&!t->failed&&!fs_failed&&!fs_locked&&
@@ -177,7 +183,7 @@ bool store_advance(StoreTxn *t,FsReader read,void *context){
     if(key){
         if(!vault_seal(key,r->nonce,r->tag,buffer.block,FS_CHUNK,r,offsetof(Record,nonce)))return false;
     }else r->crc=crc32(&buffer,offsetof(Block,trail)+offsetof(Record,crc));
-    u64 at=t->file.area.lba+(u64)stride(volume)*i;
+    u64 at=t->file.area.lba+(u64)store_stride(volume)*i;
     if(!volume_write(volume,at,CHUNK_SECTORS,&buffer)||!volume_verify(volume,at,CHUNK_SECTORS,&buffer))return false;
     t->index++;t->failed=false;
     return true;
@@ -211,7 +217,7 @@ static bool fetch(int id,u32 index){
     if(!valid(volume,e->area)||index>=e->area.chunks)return false;
     if(recent==id&&recent_rev==file_revision[id]&&recent_index==index)return true;
     recent=-1;
-    u64 at=e->area.lba+(u64)index*stride(volume);
+    u64 at=e->area.lba+(u64)index*store_stride(volume);
     if(!disk_read(volume,at,CHUNK_SECTORS,&buffer))return false;
     Record should,*r=&buffer.trail;
     const VaultKey *key=fs_volume_key();

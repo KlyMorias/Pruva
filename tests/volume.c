@@ -7,6 +7,8 @@
 #include "exchange.h"
 #include "backup.h"
 #include "password.h"
+#include "care.h"
+#include "../disk/store.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -399,6 +401,88 @@ static void remount(const VaultKey *key){
     if(key)assert(fs_locked&&!volume&&fs_unlock(key));
     assert(volume==drives&&fs_encrypted==(key!=NULL)&&!fs_locked&&!fs_failed);
 }
+static void care_until(enum CarePhase phase){
+    int limit=0;
+    while(care_running()&&care.phase!=phase){care_step();assert(++limit<4096);}
+    assert(care.phase==phase);
+}
+static void check_care(const VaultKey *key){
+    StoreSpace s;
+    assert(!fs_store_used()&&fs_check_committed());
+    fs_change();assert(!care_space(&s)&&!care_begin(false,false)&&fs_save());
+    assert(care_space(&s)&&s.capacity==fs_store_capacity()&&s.available==s.capacity&&!s.retained);
+    int ids[5];
+    unsigned sizes[]={10,4,3,2};
+    u8 *sample=malloc(10*FS_CHUNK),*readback=malloc(4*FS_CHUNK);
+    assert(sample&&readback);
+    for(int i=0;i<4;i++){
+        ids[i]=fs_unique(FS_DOCS,NODE_BINARY,"Parça",".bin");
+        memset(sample,42+i,sizes[i]*FS_CHUNK);
+        assert(ids[i]>=FS_FIRST&&fs_write(ids[i],sample,sizes[i]*FS_CHUNK-7));
+    }
+    assert(!fs_batch(ids+1,1,FS_DESK,false,ids+4)&&fs_save());
+    assert(fs_trash(ids[0])&&fs_remove(ids[0])&&fs_save());
+    remount(key);
+    u64 old=state.objects[ids[1]].area.lba,generation=fs_generation;
+    assert(care_space(&s)&&s.retained==10*FS_CHUNK&&s.used==9*FS_CHUNK&&s.shared==1);
+    assert(s.moves==3&&s.relocate==s.used&&s.largest==s.capacity-19*FS_CHUNK&&s.after==s.capacity-s.used);
+    writes=0;
+    assert(!care_begin(true,false)&&!care_running()&&!writes);
+    assert(care_begin(false,false)&&!care_begin(true,true)&&!care_space(&s));
+    care_until(CARE_DONE);assert(care.verified==3&&care.percent==100&&!writes);
+    care_cancel();assert(!care_running());
+    /* A cached read must not mask a media change. No bank or record
+     * writes are allowed before a complete successful verification. */
+    assert(fs_read_at(ids[1],0,readback,1));
+    device[old*512+35]^=1;
+    assert(care_begin(true,true));care_until(CARE_ERROR);
+    assert(care.current==ids[1]&&!writes&&fs_generation==generation);
+    device[old*512+35]^=1;
+    DiskPlan p=disk_plan(volume);
+    u64 active=plan_data(p,volume->profiles,active_profile)+(DATA_SECTORS/2)*volume_slot;
+    device[(active+p.unit)*512+43]^=1;
+    assert(care_begin(true,true));care_until(CARE_ERROR);
+    assert(!writes&&volume&&!fs_failed&&state.objects[ids[1]].area.lba==old);
+    device[(active+p.unit)*512+43]^=1;
+    assert(care_begin(true,true));care_until(CARE_REFRESH);
+    care_cancel();assert(!writes&&fs_generation==generation);
+    /* An interrupted first mirror leaves the untouched active generation. */
+    skip_write=1;assert(care_begin(true,true));care_until(CARE_ERROR);skip_write=0;
+    assert(fs_failed);remount(key);assert(fs_generation==generation);
+    assert(care_begin(true,true));care_until(CARE_MOVE);assert(fs_generation==generation+1);
+    care_step();assert(care.moved>0);care_cancel();assert(store_idle());
+    remount(key);assert(care_space(&s)&&s.retained==0&&s.moves==3&&state.objects[ids[1]].area.lba==old);
+    generation=fs_generation;
+    assert(care_begin(true,true));care_until(CARE_MOVE);
+    skip_write=writes+1;care_until(CARE_ERROR);skip_write=0;
+    assert(store_idle()&&!fs_failed&&fs_generation==generation&&state.objects[ids[1]].area.lba==old);
+    /* A cancelled copy or a failed new root cannot publish any subset. */
+    assert(care_begin(true,true));care_until(CARE_PUBLISH);
+    assert(care.moved==3&&fs_generation==generation&&state.objects[ids[1]].area.lba==old);
+    care_cancel();remount(key);assert(fs_generation==generation);
+    assert(care_begin(true,true));care_until(CARE_PUBLISH);
+    skip_flush=flushes+1;care_until(CARE_ERROR);skip_flush=0;
+    assert(fs_failed&&state.objects[ids[1]].area.lba==old&&store_idle());
+    remount(key);assert(fs_generation==generation&&state.objects[ids[1]].area.lba==old);
+    assert(care_begin(true,true));care_until(CARE_DONE);
+    assert(care.verified==3&&care.moved==3&&fs_generation==generation+2&&store_idle());
+    remount(key);
+    assert(care_space(&s)&&!s.retained&&!s.moves&&s.shared==1&&s.largest==s.capacity-s.used);
+    assert(!care_begin(true,true)&&fs_check_committed());
+    assert(state.objects[ids[1]].area.lba<old&&state.objects[ids[1]].area.lba==state.objects[ids[4]].area.lba);
+    for(int i=1;i<=4;i++){
+        u32 n=node(ids[i])->len;
+        memset(sample,42+(i==4?1:i),n);
+        assert(fs_read_at(ids[i],0,readback,n)&&!memcmp(sample,readback,n));
+        assert(fs_trash(ids[i])&&fs_remove(ids[i]));
+    }
+    assert(fs_save()&&care_space(&s)&&!s.used&&s.retained==9*FS_CHUNK);
+    assert(care_begin(true,true));care_until(CARE_DONE);
+    assert(care_space(&s)&&!s.retained&&s.largest==s.capacity&&s.available==s.capacity);
+    remount(key);
+    free(sample);free(readback);
+    printf("Care %u B %s: verify, consent, damaged root and object, mirror/copy/publish failures, cancel, clone relocation and cold remount: PASS\n",p.unit*512,key?"encrypted":"plain");
+}
 static void check_records(const VaultKey *key){
     u8 sample[PVA_STORE_SIZE],out[PVA_STORE_SIZE],tag[32],other[32],digest[32];
     u8 *pool=fs_record_pool();
@@ -740,6 +824,7 @@ static void extended_test(bool protect){
     remount(key);
     assert(!node(id)&&!memcmp(fs_data(copy),"xyz",3));
     printf("PruvaStore %s: clone, immutable records, cross-chunk reads, interrupted write, invalid extent, data and trailer damage, reclamation: PASS\n",protect?"encrypted":"plain");
+    check_care(key);
     data[0]^=12;
     check_collection(&share,list,data,n,key);
     free(b);free(data);
@@ -844,6 +929,7 @@ static void test_profiles(bool native){
     assert(job.phase==INST_DONE&&layout_profiles(device,p)==4);
     payload=(Payload*)(device+p.system*512);
     remount(keys);
+    if(native)check_care(keys);
     if(native){
         assert(boot->efi&&p.unit==8&&p.store%8==0&&p.system%8==0);
         u8 *copy=device+(p.system+SYSTEM_SECTORS)*512;
