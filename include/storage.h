@@ -16,7 +16,7 @@ struct Drive {
     unsigned logical_bytes;
 };
 static inline DiskPlan disk_plan(const Drive *d){
-    return layout_plan(d->sectors,d->logical_bytes);
+    return d?layout_plan(d->sectors,d->logical_bytes):(DiskPlan){0};
 }
 extern Drive drives[MAX_DRIVES];
 extern int drive_count;

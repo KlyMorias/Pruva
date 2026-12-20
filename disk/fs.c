@@ -18,7 +18,7 @@ typedef struct {
     u8 us,cipher,reserved[406],tag[16];
 } Header;
 _Static_assert(sizeof(Header)==512,"volume header");
-_Static_assert(1+ROOT_N+FS_CAP/512<=BANK,"volume capacity");
+_Static_assert(MAX_UNIT+ROOT_N+FS_CAP/512<=BANK,"volume capacity");
 State state;
 u32 file_revision[FS_MAX];
 Drive *volume;
@@ -80,7 +80,7 @@ static bool check_header(const Header *h,const u8 *id,bool encrypted){
 }
 static int read_headers(Drive *d,const u8 *id,unsigned profile,bool encrypted,Header *h,bool ok[2]){
     if(!d||profile>=d->profiles)return -1;
-    u64 at=profile_data(d->sectors,d->profiles,profile);
+    u64 at=plan_data(disk_plan(d),d->profiles,profile);
     u8 guid[16];profile_identity(guid,id,profile);
     for(int i=0;i<2;i++)ok[i]=disk_read(d,at+i*BANK,1,h+i)&&check_header(h+i,guid,encrypted);
     if(!ok[0]&&!ok[1])return -1;
@@ -96,7 +96,7 @@ enum ProfileStatus profile_status(unsigned index){
     if(read_headers(machine,payload->uuid,index,encrypted,h,ok)>=0)
         return encrypted?PROFILE_LOCKED:PROFILE_OPEN;
     if(!index)return PROFILE_DAMAGED;
-    u64 at=profile_data(machine->sectors,machine->profiles,index);
+    u64 at=plan_data(disk_plan(machine),machine->profiles,index);
     return disk_empty_range(machine,at,1)&&disk_empty_range(machine,at+BANK,1)?PROFILE_FREE:PROFILE_DAMAGED;
 }
 static bool start_profile(unsigned index){
@@ -153,11 +153,11 @@ void fs_init(void){
     logf_("PruvaFS: RAM session%s\n",fs_failed?" (disk not mounted)":"");
 }
 static bool load_generation(Drive *d,int slot,const Header *h,const VaultKey *key){
-    u64 at=profile_data(d->sectors,d->profiles,active_profile)+slot*BANK;
+    u64 at=plan_data(disk_plan(d),d->profiles,active_profile)+slot*BANK;
     if(key&&memcmp(key->salt,h->salt,16))return false;
-    if(!disk_read(d,at+1,ROOT_N,root_buf))return false;
+    if(!disk_read(d,at+disk_plan(d).unit,ROOT_N,root_buf))return false;
     int sectors=padded(h->length);
-    if(sectors&&!disk_read(d,at+1+ROOT_N,sectors,pool))return false;
+    if(sectors&&!disk_read(d,at+disk_plan(d).unit+ROOT_N,sectors,pool))return false;
     if(key){
         Header copy=*h;copy.header_crc=0;
         if(!vault_open(key,h->nonce,h->tag,root_buf,(ROOT_N+sectors)*512,
@@ -215,14 +215,14 @@ static bool commit_data(Drive *d,const u8 *id,int slot,u64 generation,const Vaul
         h.root_crc=crc32(root,sizeof(State));h.pool_crc=crc32(data,tree->used);
         h.header_crc=crc32(&h,offsetof(Header,header_crc));
     }
-    const u64 at=profile_data(d->sectors,d->profiles,index)+slot*BANK;
+    const u64 at=plan_data(disk_plan(d),d->profiles,index)+slot*BANK;
     /* Publish the header only after the entire body reached the device.
      * This path is synchronous. Restore the in-memory plaintext before
      * returning to applications on every exit, including I/O failures. */
-    bool success=volume_write(d,at+1,ROOT_N,root)&&
-       (!sectors||volume_write(d,at+1+ROOT_N,sectors,data))&&disk_flush(d)&&
-       volume_verify(d,at+1,ROOT_N,root)&&
-       (!sectors||volume_verify(d,at+1+ROOT_N,sectors,data))&&
+    bool success=volume_write(d,at+disk_plan(d).unit,ROOT_N,root)&&
+       (!sectors||volume_write(d,at+disk_plan(d).unit+ROOT_N,sectors,data))&&disk_flush(d)&&
+       volume_verify(d,at+disk_plan(d).unit,ROOT_N,root)&&
+       (!sectors||volume_verify(d,at+disk_plan(d).unit+ROOT_N,sectors,data))&&
        volume_write(d,at,1,&h)&&disk_flush(d)&&volume_verify(d,at,1,&h);
     if(key)vault_restore(key,h.nonce,root,total);
     return success;
@@ -254,7 +254,7 @@ bool profile_create(unsigned index,const char *name,const VaultKey *key,bool con
     if(!confirmed||!volume||machine!=volume||active_profile||fs_failed||fs_locked||
        !index||index>=profile_count()||!key||!valid_name(name)||strlen(name)>=sizeof prefs.name||
        !disk_existing(volume,volume_id)||profile_status(index)!=PROFILE_FREE)return false;
-    u64 at=profile_data(volume->sectors,volume->profiles,index);
+    u64 at=plan_data(disk_plan(volume),volume->profiles,index);
     if(!disk_empty_range(volume,at,DATA_SECTORS)||!disk_existing(volume,volume_id))return false;
     size_t bytes=ROOT_N*512+4096;
     u8 *scratch=page_acquire(bytes);

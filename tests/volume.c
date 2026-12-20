@@ -2,6 +2,7 @@
 #include "setup.h"
 #include "service.h"
 #include "../disk/appdata_private.h"
+#include "../disk/io_private.h"
 #include "archive.h"
 #include "exchange.h"
 #include "backup.h"
@@ -32,6 +33,7 @@ Date get_date(int off){(void)off;return (Date){2026,12,18,18,0,0};}
 void logf_(const char *f,...){(void)f;}
 static bool transfer(void *d,u64 lba,u32 n,void *buf,bool write){
     assert(d==device&&n&&n<=IO_SECTORS&&lba+n<=drives[0].sectors);
+    if(drives[0].logical_bytes==4096)assert(lba%8==0&&n%8==0);
     if(write){
         if(++writes==skip_write)return false;
         memcpy(device+512*lba,buf,512*n);
@@ -656,7 +658,7 @@ static void extended_test(bool protect){
     assert(job.phase==INST_DONE);
     payload=(Payload*)(device+SYS_LBA*512);
     remount(key);
-    assert(fs_generation==2&&fs_store_capacity()==((sectors-store_lba(sectors)-TAIL_SECTORS)/129)*FS_CHUNK);
+    assert(fs_generation==2&&fs_store_capacity()==((sectors-layout_plan(sectors,512).store-TAIL_SECTORS)/129)*FS_CHUNK);
     assert(!fs_store_used()&&fs_capacity()==fs_store_capacity()+FS_CAP);
     u32 used=state.used;
     int id=fs_create(FS_DOCS,NODE_BINARY,"Arşiv.bin");
@@ -666,15 +668,15 @@ static void extended_test(bool protect){
     assert(id>=0&&fs_write(id,data,n)&&fs_chunked(id)&&fs_save());
     assert(fs_store_used()==33*FS_CHUNK&&state.used==used);
     u64 old=state.objects[id].area.lba;
-    assert(old>=store_lba(sectors)&&(!memcmp(data,device+old*512,FS_CHUNK))!=protect);
+    assert(old>=layout_plan(sectors,512).store&&(!memcmp(data,device+old*512,FS_CHUNK))!=protect);
     remount(key);
     assert(fs_chunked(id)&&!memcmp(fs_data(id),data,n)&&fs_fingerprint(id,digest));
     assert(!memcmp(digest,state.objects[id].digest,32));
     assert(fs_read_at(id,FS_CHUNK-7,b,FS_CHUNK+13)&&!memcmp(b,data+FS_CHUNK-7,FS_CHUNK+13));
     assert(!fs_read_at(id,n,b,1)&&!fs_read_at(id,n+1,b,0)&&fs_read_at(id,n,b,0));
     Fat share;
-    assert(fat_find(&share,volume)&&share.bits==16&&share.sectors==share_sectors(sectors));
-    assert(share.per_cluster==share_cluster(sectors)&&share.clusters+2<=SHARE_FAT*256);
+    assert(fat_find(&share,volume)&&share.bits==16&&share.sectors==layout_plan(sectors,512).length);
+    assert(share.per_cluster==layout_plan(sectors,512).cluster&&share.clusters+2<=SHARE_FAT*256);
     u8 *share_data=device+SHARE_LBA*512;
     u32 meta=crc32(share_data,SHARE_FRONT*512);
     char output[13];
@@ -775,7 +777,7 @@ static void test_password(VaultKey *old){
     assert(password_begin(old,&replacement,true));wait_password();
     assert(password.phase==PW_DONE&&fs_generation==gen+2&&fs_unlock(&replacement)&&!fs_unlock(old));
     assert(state.objects[file].area.lba!=lba&&state.objects[copy].area.lba==state.objects[file].area.lba);
-    u64 base=profile_data(volume->sectors,volume->profiles,active_profile);
+    u64 base=plan_data(disk_plan(volume),volume->profiles,active_profile);
     for(int i=0;i<2;i++)assert(!memcmp(device+(base+i*DATA_SECTORS/2)*512+56,replacement.salt,16));
     assert(password_cancel());fs_init();
     assert(profile_select(2)&&!fs_unlock(old)&&fs_unlock(&replacement)&&fs_generation==gen+2);
@@ -793,22 +795,76 @@ static void test_password(VaultKey *old){
     puts("Password: insufficient spare space keeps the current login and large object: PASS");
     puts("Password: verify current key, cancel, write failure, re-encrypt unique objects, both generations, cold login: PASS");
 }
-static void test_profiles(void){
+static void check_native_edges(Drive *d){
+    /* Mix unaligned reads and writes, including ranges across the end of
+     * a 64 KiB DMA transfer. A simulated 4Kn controller rejects split I/O. */
+    static u8 expected[160*512],scratch[160*512];
+    for(unsigned i=0;i<sizeof expected;i++)expected[i]=i*97u+(i>>11);
+    assert(volume_write(d,0,160,expected));
+    for(int i=0;i<128;i++){
+        int start=rand()%16,len=1+rand()%143;
+        memset(scratch,i,512*len);
+        assert(volume_write(d,start,len,scratch));
+        memset(expected+start*512,i,512*len);
+        assert(disk_read(d,start,len,scratch)&&!memcmp(scratch,expected+start*512,512*len));
+        assert(!memcmp(device,expected,sizeof expected));
+    }
+    int count=writes;bad_read=true;
+    assert(!volume_write(d,1,1,scratch)&&writes==count);
+    bad_read=false;
+    assert(!volume_write(d,d->sectors-1,2,scratch)&&!disk_read(d,d->sectors,1,scratch));
+    memset(device,0,sizeof expected);
+    writes=0;
+    device[192<<20]=1;
+    assert(install_start(0,prefs,true));step();
+    assert(job.phase==INST_ERROR&&!writes&&device[192<<20]==1);
+    device[192<<20]=0;install_cancel();
+    assert(install_start(0,prefs,true));install_step();d->logical_bytes=512;
+    install_step();assert(job.phase==INST_ERROR&&!writes);
+    d->logical_bytes=4096;install_cancel();
+    puts("4Kn: partial reads/writes, adjacent bytes, short I/O protection, full disk scan and geometry change: PASS");
+}
+static void test_profiles(bool native){
     payload=(Payload*)media;fs_init();job=(InstallStatus){0};
     free(device);
-    u64 sectors=DISK_MIN*3;
+    u64 sectors=native?DISK_MIN*6:DISK_MIN*3;
+    DiskPlan p=layout_plan(sectors,native?4096:512);
+    u32 used_blocks=2*(128+p.unit);
     device=calloc(sectors,512);assert(device);
     drives[0].ctx=device;drives[0].sectors=sectors;drives[0].profiles=0;
+    drives[0].logical_bytes=512*p.unit;
+    if(native){info.efi=1;check_native_edges(drives);}
     VaultKey keys[4]={0};
     for(int j=0;j<4;j++){
         keys[j].bytes[0]=3+j;keys[j].salt[0]=7+j;
     }
-    assert(profile_limit(DISK_MIN)==1&&profile_limit(2*DISK_MIN)==2&&profile_limit(sectors)==4);
+    assert(plan_limit(layout_plan(DISK_MIN,512))==1&&plan_limit(layout_plan(2*DISK_MIN,512))==2&&plan_limit(p)==4);
     assert(!install_profiles(0,prefs,true,NULL,5)&&!install_profiles(0,prefs,true,NULL,0));
     assert(install_profiles(0,prefs,true,keys,4));step();
-    assert(job.phase==INST_DONE&&layout_profiles(device)==4);
-    payload=(Payload*)(device+SYS_LBA*512);
+    assert(job.phase==INST_DONE&&layout_profiles(device,p)==4);
+    payload=(Payload*)(device+p.system*512);
     remount(keys);
+    if(native){
+        assert(boot->efi&&p.unit==8&&p.store%8==0&&p.system%8==0);
+        u8 *copy=device+(p.system+SYSTEM_SECTORS)*512;
+        assert(!memcmp(copy,payload,MAX_PAYLOAD));
+        copy[4096+33]^=1;
+        service_expect(REPAIR_COPY);assert(service_start(REPAIR_COPY,true));
+        skip_write=writes+7;service_finish();skip_write=0;
+        assert(service.phase==SRV_ERROR&&payload_ok(payload)&&!valid_header((Payload*)copy));
+        service_expect(REPAIR_COPY);assert(service_start(REPAIR_COPY,true));service_finish();
+        assert(service.phase==SRV_DONE&&!memcmp(copy,payload,MAX_PAYLOAD)&&service_close());
+        Fat share;char name[13];int item=fs_find(FS_DOCS,"İlk notum.txt");
+        assert(fat_find(&share,volume)&&share.bits==16&&share.start==p.share&&share.per_cluster==p.cluster);
+        for(int i=0;i<16;i++)assert(!exchange_export(item,name));
+        FatItem entries[20];bool cut;
+        assert(fat_list(&share,0,entries,20,&cut)==16&&!cut);
+        for(int i=0;i<16;i++){
+            u8 text[512];
+            assert(fat_read(&share,entries+i,text,sizeof text)&&!memcmp(text,fs_data(item),entries[i].bytes));
+        }
+        puts("4Kn: interrupted repair and recovery, aligned sector writes, FAT16 export and reread: PASS");
+    }
     assert(!active_profile&&profile_count()==4&&!profile_picker&&profile_status(0)==PROFILE_LOCKED);
     static u8 block[99443];
     for(u32 i=0;i<sizeof block;i++)block[i]=i^(i>>4);
@@ -817,10 +873,10 @@ static void test_profiles(void){
     assert(fs_write(note,"secret",6)&&fs_write(stamp,block,sizeof block));
     assert(fs_write_event(-1,2027,1,1,"Kutlama")>=0&&fs_save());
     u64 first=state.objects[stamp].area.lba;
-    u32 primary_record=crc32(device+DATA_LBA*512,DATA_SECTORS*512);
-    u32 objects=crc32(device+first*512,258*512);
-    u64 limit=profile_end(sectors,4,0);
-    assert(limit==profile_data(sectors,4,1)&&first+258<=limit);
+    u32 primary_record=crc32(device+p.data*512,DATA_SECTORS*512);
+    u32 objects=crc32(device+first*512,used_blocks*512);
+    u64 limit=plan_end(p,4,0);
+    assert(limit==plan_data(p,4,1)&&first+used_blocks<=limit);
     writes=0;
     assert(!profile_create(0,"Yok",keys,false)&&!profile_create(1,"Kişi",keys+1,false));
     assert(!profile_create(4,"Kişi",keys+1,true)&&!profile_create(1,"Kişi",NULL,true));
@@ -829,8 +885,8 @@ static void test_profiles(void){
     assert(!strcmp((const char*)fs_data(note),"secret")&&fs_event(2027,1,1)>=0);
     assert(profile_status(1)==PROFILE_LOCKED&&profile_status(2)==PROFILE_FREE&&profile_status(4)==PROFILE_MISSING);
     for(int i=2;i<4;i++){
-        u64 pos=profile_data(sectors,4,i);
-        assert(profile_end(sectors,4,i-1)==pos);
+        u64 pos=plan_data(p,4,i);
+        assert(plan_end(p,4,i-1)==pos);
         device[(pos+7)*512]=1;writes=0;
         assert(!profile_create(i,"Test",keys+i,true)&&!writes);
         device[(pos+7)*512]=0;
@@ -846,7 +902,7 @@ static void test_profiles(void){
     block[0]^=0x55;
     assert(fs_write(id,block,sizeof block)&&fs_save());
     u64 second=state.objects[id].area.lba;
-    assert(second==profile_store(sectors,4,1)&&second+258<=profile_end(sectors,4,1));
+    assert(second==plan_store(p,4,1)&&second+used_blocks<=plan_end(p,4,1));
     assert(!memcmp(fs_data(id),block,sizeof block));
     state.objects[id].area.lba=first;fs_change();writes=0;
     assert(!fs_save()&&!writes);fs_init();
@@ -855,21 +911,43 @@ static void test_profiles(void){
         assert(active_profile==i&&!node(id));
         int a=fs_create(FS_MUSIC,NODE_BINARY,"Müzik.bin");
         assert(fs_write(a,block,sizeof block)&&fs_save());
-        assert(state.objects[a].area.lba==profile_store(sectors,4,i));
+        assert(state.objects[a].area.lba==plan_store(p,4,i));
         if(i==2)test_password(keys+i);
         fs_init();
     }
     assert(profile_select(1)&&fs_unlock(keys+1)&&!memcmp(fs_data(id),block,sizeof block));
-    assert(crc32(device+DATA_LBA*512,DATA_SECTORS*512)==primary_record);
-    assert(crc32(device+first*512,258*512)==objects);
+    assert(crc32(device+p.data*512,DATA_SECTORS*512)==primary_record);
+    assert(crc32(device+first*512,used_blocks*512)==objects);
     fs_init();block[0]^=0x55;
     assert(profile_select(0)&&fs_unlock(keys)&&!memcmp(fs_data(stamp),block,sizeof block));
     assert(!strcmp((const char*)fs_data(note),"secret"));
     assert(fs_event(2027,1,1)>=0);
-    device[1024+4*128+32]^=1;
-    assert(!disk_existing(drives,payload->uuid));device[1024+4*128+32]^=1;
+    device[1024*p.unit+4*128+32]^=1;
+    assert(!disk_existing(drives,payload->uuid));device[1024*p.unit+4*128+32]^=1;
     assert(disk_existing(drives,payload->uuid));
-    printf("Profiles: 4 partitions, passwords, private data, replay bounds, primary unmodified and cold sign-in: PASS\n");
+    printf("Profiles %u B: 4 partitions, passwords, private data, replay bounds, primary unmodified and cold sign-in: PASS\n",512*p.unit);
+}
+static void check_plans(void){
+    assert(!valid_plan(layout_plan(DISK_4K_MIN-8,4096)));
+    assert(!valid_plan(layout_plan(DISK_4K_MIN+1,4096)));
+    assert(!valid_plan(layout_plan(DISK_4K_MIN,2048)));
+    for(int k=0;k<32;k++){
+        u64 sectors=k<8?DISK_4K_MIN+k*2048ull:1ull<<(k+12);
+        DiskPlan p=layout_plan(sectors,4096);
+        assert(valid_plan(p)&&p.unit==8&&p.bios==48&&p.tail==40);
+        assert(p.system<=HEAD_SECTORS&&p.system%8==0&&p.data>p.system+2*SYSTEM_SECTORS);
+        assert(p.share+p.length<p.store&&p.store+p.tail<sectors);
+        u32 clusters=(p.length-p.front)/p.cluster;
+        assert(clusters>=4085&&clusters+2<=SHARE_FAT*256&&p.cluster%8==0);
+        for(unsigned count=1;count<=plan_limit(p);count++){
+            u64 last=0;
+            for(unsigned i=0;i<count;i++){
+                u64 data=plan_data(p,count,i),store=plan_store(p,count,i),end=plan_end(p,count,i);
+                assert(data>=last&&data+DATA_SECTORS<=store&&store<end&&end<=sectors-p.tail);
+                assert(!(data%8)&&!(store%8)&&!(end%8));last=end;
+            }
+        }
+    }
 }
 int main(int argc,char **argv){
     assert(argc==2);
@@ -880,15 +958,16 @@ int main(int argc,char **argv){
     assert(payload_ok(payload)&&!payload->installed);
     for(u32 step=1;step<=32;step*=2){
         u64 sectors=DISK_MIN*step;
-        assert(share_cluster(sectors)==step&&share_cluster(sectors*2-1)==step);
-        assert(share_sectors(sectors)==SHARE_SECTORS*step);
-        assert(SHARE_LBA+share_sectors(sectors)<store_lba(sectors));
-        if(sectors>=STORE_MIN)assert(store_lba(sectors)+TAIL_SECTORS<sectors);
-        assert((share_sectors(sectors)-SHARE_FRONT)/step+2<=SHARE_FAT*256);
+        assert(layout_plan(sectors,512).cluster==step&&layout_plan(sectors*2-1,512).cluster==step);
+        assert(layout_plan(sectors,512).length==SHARE_SECTORS*step);
+        assert(SHARE_LBA+layout_plan(sectors,512).length<layout_plan(sectors,512).store);
+        if(sectors>=STORE_MIN)assert(layout_plan(sectors,512).store+TAIL_SECTORS<sectors);
+        assert((layout_plan(sectors,512).length-SHARE_FRONT)/step+2<=SHARE_FAT*256);
     }
-    assert(share_cluster(1ull<<50)==32);
+    assert(layout_plan(1ull<<50,512).cluster==32);
+    check_plans();
     device=calloc(DISK_MIN,512);assert(device);
     drive_add(&(Drive){.model="RAM",.bus="TEST",.sectors=DISK_MIN,.ctx=device,.transfer=transfer,.flush=flush});
-    fs_init();char result[13];assert(exchange_export(FS_FIRST,result)&&!writes);check_install();check_layout();check_service();check_share();check_files();fault_injection();boundary();private_profile();extended_test(false);extended_test(true);test_profiles();
+    fs_init();char result[13];assert(exchange_export(FS_FIRST,result)&&!writes);check_install();check_layout();check_service();check_share();check_files();fault_injection();boundary();private_profile();extended_test(false);extended_test(true);test_profiles(false);test_profiles(true);
     return 0;
 }

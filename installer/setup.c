@@ -40,7 +40,7 @@ static void leave(void){
 }
 static void disc_info(int idx,char *s,int cap){
     Drive *d=drives+idx;char size[28];disk_capacity(size,sizeof size,d->sectors);
-    fmt(s,cap,"Disk %d   ·   %s   ·   %s",idx+1,d->bus,size);
+    fmt(s,cap,"Disk %d   ·   %s   ·   %s%s",idx+1,d->bus,size,d->logical_bytes==4096?"   ·   4Kn / UEFI":"");
 }
 static void row(Rect r,int idx,bool chosen,bool locked){
     Drive *d=drives+idx;
@@ -60,7 +60,7 @@ static void row(Rect r,int idx,bool chosen,bool locked){
 static void selection(Rect r){
     int x=r.x,y=r.y,w=r.w;
     text(x,y,B28,th.ink,"Kurulum diskini seç");
-    paragraph(x,y+40,w,R15,th.subtle,22,"En az 128 MiB kapasiteli, tamamen boş bir disk seç. Veri bulunan disklere kurulum yapılmaz.");
+    paragraph(x,y+40,w,R15,th.subtle,22,"Tamamen boş bir disk seç. En az 128 MiB alan gerekir. 4Kn diskler için UEFI ve en az 384 MiB gerekir.");
     int top=y+96;
     if(!drive_count){
         Rect card1=box(x,top,w,176);card(card1,16);
@@ -148,15 +148,15 @@ static void confirm(Rect r){
     char info[120];disc_info(selected,info,sizeof info);
     icon_style(I_DISK,x+18,b.y+16,48,profile.icon_style);
     trunc_text(x+80,b.y+28,w-95,B16,th.ink,d->model);
-    text(x+80,b.y+52,M14,th.subtle,info);
+    trunc_text(x+80,b.y+52,w-95,M14,th.subtle,info);
     fill(box(x+19,b.y+78,w-38,1),th.line,255);
     text(x+20,b.y+102,M14,th.subtle,"Seri numarası");endtext(right(b)-20,b.y+102,B14,th.ink,*d->serial?d->serial:"Bilinmiyor");
     text(x+20,b.y+132,M14,th.subtle,encrypted?"Profil   ·   Şifreli":"Profil   ·   Parolasız");endtext(right(b)-20,b.y+132,B14,th.ink,profile.name);
-    unsigned limit=profile_limit(d->sectors);
+    unsigned limit=plan_limit(disk_plan(d));
     if(limit>1){
         char size[38],help[128];
-        u64 room=profile_end(d->sectors,profile_slots,0)-profile_store(d->sectors,profile_slots,0);
-        disk_capacity(size,sizeof size,room/129*128);
+        u64 room=plan_end(disk_plan(d),profile_slots,0)-plan_store(disk_plan(d),profile_slots,0);
+        disk_capacity(size,sizeof size,room/(128+disk_plan(d).unit)*128);
         FMT(help,"Ek depolama    ·    %s / profil",size);
         trunc_text(x,y+271,w-174,M14,th.ink,help);
         FMT(info,"%u profil   ·   F4",profile_slots);
@@ -191,7 +191,9 @@ static void progress(Rect r){
             "Boş olduğundan emin olmak için diski baştan sona okuyoruz. Bu işlem büyük disklerde uzun sürebilir.":
             "Kurulum bitene kadar bilgisayarını açık tut ve depolama aygıtlarını çıkarma.");
     }else if(step==FINISH){
-        paragraph(x,y+188,w,R16,th.subtle,25,"Sistem ve kullanıcı dosyaları doğrulandı. Bilgisayarı kapat, kurulum USB’sini veya ISO’yu çıkar ve Pruva diskinden başlat.");
+        paragraph(x,y+188,w,R16,th.subtle,25,drives[selected].logical_bytes==4096?
+            "4Kn disk doğrulandı. Kurulum ortamını çıkar ve UEFI açılış menüsünden Pruva’nın kurulu olduğu diski seç.":
+            "Sistem ve kullanıcı dosyaları doğrulandı. Bilgisayarı kapat, kurulum USB’sini veya ISO’yu çıkar ve Pruva diskinden başlat.");
     }else paragraph(x,y+188,w,R16,th.bad,25,job.error?job.error:"Disk kurulum için uygun değil.");
 }
 static void choose_materials(int x,int y,int width){
@@ -313,7 +315,7 @@ static void update(int a,int p){
         return;
     }
     if(step==CONFIRM&&a==PROFILES){
-        unsigned limit=profile_limit(drives[selected].sectors);
+        unsigned limit=plan_limit(disk_plan(drives+selected));
         u8 random[8];
         if(limit<=1)return;
         if(!hardware_entropy(random,sizeof random)){

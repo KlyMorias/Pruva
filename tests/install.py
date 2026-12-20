@@ -6,7 +6,11 @@ import sys,time
 
 def opts(bus,path):
     args={'chipset':'pc' if bus=='ide' else 'q35','efi':bus!='ide'}
-    if bus in ('virtio','virtio1'):
+    if bus in ('nvme4k','virtio4k'):
+        controller='nvme,serial=PRUVA4KN' if bus=='nvme4k' else 'virtio-blk-pci,disable-legacy=on'
+        args['extra']=['-drive',f'file={path},format=raw,if=none,id=dev4k',
+                       '-device',controller+',drive=dev4k,logical_block_size=4096,physical_block_size=4096']
+    elif bus in ('virtio','virtio1'):
         mode=',disable-legacy=on' if bus=='virtio1' else ''
         args['extra']=['-drive',f'file={path},format=raw,if=none,id=vtest','-device','virtio-blk-pci,drive=vtest'+mode]
     elif bus=='nvme':
@@ -14,6 +18,7 @@ def opts(bus,path):
     else:args['disk']=path
     return args
 def run(bus,size_mib=128,label=None,profile=None):
+    if bus in ('nvme4k','virtio4k') and size_mib==128:size_mib=384
     label=label or bus
     WORK.mkdir(exist_ok=True)
     path=WORK/(label+'-install.raw')

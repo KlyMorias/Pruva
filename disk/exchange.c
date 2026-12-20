@@ -64,6 +64,7 @@ static int incoming_type;
 static bool bad_audio,bad_video;
 typedef struct {
     Drive *owner;
+    DiskPlan plan;
     int id,slot,number,parts,fill;
     u32 revision,first,clusters,spc,length,pos;
     char name[FS_NAME],portable[FS_NAME],shortname[12];
@@ -212,10 +213,12 @@ const char *exchange_import(Fat *v,const FatItem *f,int *saved){
 }
 static bool write_share(u32 pos,u32 count,const void *data){
     if(!volume||volume!=outgoing.owner||fs_failed||fs_locked)return false;
-    u32 bound=share_sectors(volume->sectors);
-    if(!pos||pos>=bound||count>bound-pos||!count)return false;
-    return volume_write(volume,SHARE_LBA+pos,count,data)&&disk_flush(volume)&&
-           volume_verify(volume,SHARE_LBA+pos,count,data);
+    DiskPlan plan=outgoing.plan;
+    if(volume->sectors!=plan.sectors||disk_plan(volume).unit!=plan.unit)return false;
+    u32 bound=plan.length;
+    if(pos<plan.unit||pos>=bound||count>bound-pos||!count)return false;
+    return volume_write(volume,plan.share+pos,count,data)&&disk_flush(volume)&&
+           volume_verify(volume,plan.share+pos,count,data);
 }
 /* Keep every VFAT record and its short entry in a single sector.
  * When a sector ends early, fill its unused tail with deleted markers
@@ -233,20 +236,24 @@ static int free_group(int count){
 static void st16(u8 *p,u16 n){memcpy(p,&n,2);}
 static bool ready_share(void){
     if(!volume||!payload->installed||fs_failed||!disk_existing(volume,payload->uuid))return false;
-    u8 b[512];share_boot(b,payload->uuid,volume->sectors);
-    return volume_verify(volume,SHARE_LBA,1,b);
+    DiskPlan plan=disk_plan(volume);
+    if(outgoing.owner&&(outgoing.owner!=volume||outgoing.plan.sectors!=plan.sectors||
+       outgoing.plan.unit!=plan.unit))return false;
+    u8 b[512];share_boot(b,payload->uuid,plan);
+    return volume_verify(volume,plan.share,1,b);
 }
 static const char *failed="Yazma doğrulanamadı. Paylaşım bölümünü kontrol et.";
 static const char *share_start(const char *name,const char *ext,u32 length,int id){
     if(exchange_busy())return "Önce mevcut aktarımın tamamlanmasını bekle.";
     const char *corrupt="Paylaşım bölümü tutarsız. İşlem durduruldu.";
     if(!ready_share())return "Kurulu diskte doğrulanmış bir PRUVAPAY bölümü gerekli.";
-    u32 spc=share_cluster(volume->sectors);
-    u32 limit=(share_sectors(volume->sectors)-SHARE_FRONT)/spc+2;
+    DiskPlan plan=disk_plan(volume);
+    u32 spc=plan.cluster;
+    u32 limit=(plan.length-plan.front)/spc+2;
     if(limit>COUNT(fat))return corrupt;
-    if(!disk_read(volume,SHARE_LBA+1,SHARE_FAT,fat)||
-       !volume_verify(volume,SHARE_LBA+1+SHARE_FAT,SHARE_FAT,fat)||
-       !disk_read(volume,SHARE_LBA+SHARE_DIR,32,directory)||
+    if(!disk_read(volume,plan.share+plan.unit,SHARE_FAT,fat)||
+       !volume_verify(volume,plan.share+plan.unit+SHARE_FAT,SHARE_FAT,fat)||
+       !disk_read(volume,plan.share+plan.dir,32,directory)||
        fat[0]!=0xfff8||fat[1]!=0xffff||memcmp(directory,"PRUVAPAY   \x08",12))return corrupt;
     int tail=512;
     for(int i=1;i<512;i++){
@@ -287,7 +294,7 @@ static const char *share_start(const char *name,const char *ext,u32 length,int i
         if(!first)return "Paylaşım bölümünde yeterli bitişik boş yer yok.";
     }
     ShareWrite *t=&outgoing;
-    *t=(ShareWrite){.id=id,.owner=volume,.slot=slot,.number=number-1,.length=length,
+    *t=(ShareWrite){.id=id,.owner=volume,.plan=plan,.slot=slot,.number=number-1,.length=length,
         .parts=parts,.fill=tail<slot-parts?tail:0,
         .revision=id>=0?file_revision[id]:0,.first=first,.clusters=clusters,.spc=spc,.verify=fs_chunked(id)};
     COPY(t->name,name);COPY(t->shortname,shortname);COPY(t->portable,portable);
@@ -331,24 +338,25 @@ const char *share_backup_start(const char *name,u32 bytes){
 /* During copy only unallocated data clusters are written. Metadata is
  * published once at the end, in the order data, both FATs, directory. */
 static const char *export_publish(ShareWrite *t,char result[13]){
+    DiskPlan plan=t->plan;
     int slot=t->slot;u32 first=t->first,clusters=t->clusters;
     if(clusters){
         if(t->hash.complete){
             u8 digest[32];br_sha256_out(&t->copy,digest);
             if(!secure_equal(digest,t->hash.digest,32))return "Kopyanın özeti doğrulanamadı.";
         }
-        if(!ready_share()||!volume_verify(volume,SHARE_LBA+1,SHARE_FAT,fat)||
-           !volume_verify(volume,SHARE_LBA+1+SHARE_FAT,SHARE_FAT,fat)||
-           !volume_verify(volume,SHARE_LBA+SHARE_DIR,32,directory))return failed;
+        if(!ready_share()||!volume_verify(volume,plan.share+plan.unit,SHARE_FAT,fat)||
+           !volume_verify(volume,plan.share+plan.unit+SHARE_FAT,SHARE_FAT,fat)||
+           !volume_verify(volume,plan.share+plan.dir,32,directory))return failed;
         for(u32 i=0;i<clusters;i++)fat[first+i]=i+1<clusters?first+i+1:0xffff;
         u32 pos=first/256,count=(first+clusters-1)/256+1-pos;
-        if(!write_share(1+pos,count,fat+pos*256)||
-           !write_share(1+SHARE_FAT+pos,count,fat+pos*256))return failed;
+        if(!write_share(plan.unit+pos,count,fat+pos*256)||
+           !write_share(plan.unit+SHARE_FAT+pos,count,fat+pos*256))return failed;
     }
-    if(!ready_share()||!volume_verify(volume,SHARE_LBA+SHARE_DIR,32,directory))return failed;
+    if(!ready_share()||!volume_verify(volume,plan.share+plan.dir,32,directory))return failed;
     if(t->fill){
         for(int j=t->fill;j<slot-t->parts;j++)directory[32*j]=0xe5;
-        if(!write_share(SHARE_DIR+t->fill/16,1,directory+t->fill/16*512))return failed;
+        if(!write_share(plan.dir+t->fill/16,1,directory+t->fill/16*512))return failed;
     }
     if(!fat_write_long(directory+(slot-t->parts)*32,t->parts,t->portable,t->shortname))return failed;
     u8 *e=directory+slot*32;
@@ -358,7 +366,7 @@ static const char *export_publish(ShareWrite *t,char result[13]){
     u16 time=(date.hour<<11)|(date.minute<<5)|(date.second/2);
     st16(e+14,time);st16(e+16,day);st16(e+18,day);st16(e+22,time);st16(e+24,day);
     st16(e+26,first);memcpy(e+28,&t->length,4);
-    if(!write_share(SHARE_DIR+slot/16,1,directory+slot/16*512))return failed;
+    if(!write_share(plan.dir+slot/16,1,directory+slot/16*512))return failed;
     COPY(published,t->portable);
     fmt(result,13,"PRV%05d.%s",t->number,t->shortname+8);
     logf_("Exchange: exported %s bytes=%u\n",result,t->length);
@@ -370,7 +378,7 @@ const char *share_backup_append(const u8 *data){
     ShareWrite *t=&outgoing;
     if(!t->owner||t->id!=-1||!data||t->pos>=t->length||
        (!(t->pos%(16*FS_CHUNK))&&!ready_share()))return failed;
-    u32 off=SHARE_FRONT+(t->first-2)*t->spc+t->pos/512;
+    u32 off=t->plan.front+(t->first-2)*t->spc+t->pos/512;
     if(!write_share(off,FS_CHUNK/512,data))return failed;
     t->pos+=FS_CHUNK;
     if(t->pos<t->length)return NULL;
@@ -397,7 +405,7 @@ static const char *export_continue(ShareWrite *t,char result[13]){
             if(!fs_read_at(id,t->pos,outgoing_data,count))return "Kaynak dosya okunamadı.";
             if(t->hash.complete)br_sha256_update(&t->copy,outgoing_data,count);
             memset(outgoing_data+count,0,padded-count);
-            u32 off=SHARE_FRONT+(t->first-2)*t->spc+t->pos/512;
+            u32 off=t->plan.front+(t->first-2)*t->spc+t->pos/512;
             if(!write_share(off,padded/512,outgoing_data))return failed;
             t->pos+=count;
         }

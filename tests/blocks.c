@@ -72,7 +72,7 @@ static void transfers(void){
         assert(d->sectors==(disk.last+1)*(size/512));
         for(int i=0;i<400;i++){
             u32 n=1+rand()%133;
-            u64 lba=i&1?d->sectors-n-rand()%8:rand()%4096;
+            u64 lba=i&1?d->sectors-n-rand()%8:(u64)(rand()%4096);
             buf[0]=buf[n*512+1]=0xaa;
             assert(disk_read(d,lba,n,buf+1));
             for(u32 j=0;j<n*512;j++)assert(buf[j+1]==(lba*512+j)%251);

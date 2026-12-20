@@ -5,6 +5,7 @@
 #include "io_private.h"
 static Layout *layout;
 static Drive *target;
+static DiskPlan plan;
 static Preferences profile;
 static const u8 *bytes;
 static u64 write_pos;
@@ -35,7 +36,8 @@ bool install_profiles(int i,Preferences settings,bool confirmed,const VaultKey *
     target=d;profile=settings;
     for(int n=0;n<16;n+=4){u32 v=random32();memcpy(uuid+n,&v,4);}
     uuid[7]=(uuid[7]&15)|0x40;uuid[8]=(uuid[8]&63)|0x80;
-    if(!layout_build_profiles(layout,payload,target->sectors,uuid,count))return false;
+    plan=disk_plan(target);
+    if(!layout_build_plan(layout,payload,plan,uuid,count))return false;
     requested_slots=count;
     forget();
     if(key){
@@ -55,21 +57,32 @@ static bool write_checked(u64 at,int n,const void *data){
     return volume_write(target,at,n,data)&&disk_flush(target)&&volume_verify(target,at,n,data);
 }
 static bool boot_chunk(bool verify){
-    u32 ncore=payload->size/512,nefi=(payload->mbr-payload->efi)/512;
+    u32 ncore=payload->size/512,nefi=payload->ebytes/512;
+    u32 notices=(payload->mbr-payload->notices)/512;
     const void *src;
     u32 n;
     u64 lba;
     if(write_pos<ncore*2){
         u32 relative=write_pos%ncore;
-        lba=(write_pos<ncore?SYS_LBA:BACKUP_LBA)+relative;
+        lba=plan.system+(write_pos<ncore?0:SYSTEM_SECTORS)+relative;
         if(!relative){n=1;src=&layout->header;}
         else{n=min(2048,ncore-relative);src=bytes+relative*512;}
-    }else{lba=LOADER_LBA;n=nefi;src=bytes+payload->efi;}
+    }else{
+        lba=plan.system+2*SYSTEM_SECTORS;
+        if(write_pos==2*ncore){
+            src=bytes+payload->efi;
+            n=nefi+(nefi%plan.unit?0:notices);
+        }else{
+            /* The UEFI executable and notices are distinct FAT chains. */
+            lba+=align_up(nefi,plan.unit);
+            src=bytes+payload->notices;n=notices;
+        }
+    }
     bool ok=verify?volume_verify(target,lba,n,src):volume_write(target,lba,n,src);
     if(!ok)return false;
     write_pos+=n;
-    job.percent=(verify?68:40)+(verify?17:28)*write_pos/(2*ncore+nefi);
-    if(write_pos>=2*ncore+nefi){
+    job.percent=(verify?68:40)+(verify?17:28)*write_pos/(2*ncore+nefi+notices);
+    if(write_pos>=2*ncore+nefi+notices){
         if(!verify&&!disk_flush(target))return false;
         job.phase=verify?INST_FS:INST_CHECK;
         write_pos=0;
@@ -77,9 +90,12 @@ static bool boot_chunk(bool verify){
     return true;
 }
 void install_step(void){
+    if(job.phase!=INST_OFF&&job.phase!=INST_ERROR&&job.phase!=INST_DONE&&
+       (!target||target->sectors!=plan.sectors||disk_plan(target).unit!=plan.unit)){
+        fail("Disk düzeni değişti. Kurulum durduruldu.");return;
+    }
     switch(job.phase){
     case INST_SCAN:{
-        if(!target||target->sectors!=job.total){fail("Hedef disk değişti. Kurulum durduruldu.");break;}
         u64 rest=job.total-job.checked;
         u32 n=rest>4096?4096:(u32)rest;
         if(!disk_empty_range(target,job.checked,n)){
@@ -99,10 +115,10 @@ void install_step(void){
         if(!fs_seed_key(target,uuid,profile,protected_profile?&install_key:NULL)){fail("Kullanıcı dosyaları kaydedilemedi.");break;}
         forget();job.percent=92;job.phase=INST_GPT;break;
     case INST_GPT:
-        if(!write_checked(SHARE_LBA,SHARE_FRONT,layout->share)||
-           !write_checked(target->sectors-TAIL_SECTORS,TAIL_SECTORS,layout->tail)||
-           !write_checked(1,HEAD_SECTORS-1,layout->front+512)||
-           !disk_partitioned(target,uuid,true)||!write_checked(0,1,layout->front)||
+        if(!write_checked(plan.share,plan.front,layout->share)||
+           !write_checked(target->sectors-plan.tail,plan.tail,layout->tail)||
+           !write_checked(plan.unit,plan.system-plan.unit,layout->front+plan.unit*512)||
+           !disk_partitioned(target,uuid,true)||!write_checked(0,plan.unit,layout->front)||
            !disk_existing(target,uuid)){
             fail("Önyükleme bölümü doğrulanamadı.");break;
         }

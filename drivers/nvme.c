@@ -16,7 +16,7 @@ typedef struct {
     u32 stride,maxsec,limit;
     bool failed;
 } Controller;
-typedef struct {Controller *c;u32 id;} Namespace;
+typedef struct {Controller *c;u32 id,unit;} Namespace;
 static bool ready(Controller *c,bool want){
     u64 end=millis()+c->limit;
     do{
@@ -55,13 +55,15 @@ static bool issue(Controller *c,Queue *q,u8 op,u32 nsid,u64 prp,u64 next,u32 a,u
 }
 static bool transfer(void *arg,u64 lba,u32 count,void *buf,bool write){
     Namespace *ns=arg;Controller *c=ns->c;u8 *p=buf;
+    if(lba%ns->unit||count%ns->unit)return false;
     while(count){
         u32 n=min(count,c->maxsec);
         u64 b=(u64)c->bounce,next=0;
         if(n>16)next=(u64)c->list;
         else if(n>8)next=b+4096;
         if(write)memcpy(c->bounce,p,n*512);
-        if(!issue(c,&c->io,write?1:2,ns->id,b,next,lba,lba>>32,n-1))return false;
+        u64 first=lba/ns->unit;
+        if(!issue(c,&c->io,write?1:2,ns->id,b,next,first,first>>32,n/ns->unit-1))return false;
         if(!write)memcpy(p,c->bounce,n*512);
         p+=n*512;lba+=n;count-=n;
     }
@@ -114,9 +116,13 @@ void nvme_detect(Pci *p){
     for(int i=0;i<MAX_DRIVES&&ids[i]&&drive_count<MAX_DRIVES;i++){
         if(!identify(c,ids[i],0))continue;
         u8 lbaf=c->bounce[26]&15;u8 *lba=c->bounce+128+4*lbaf;
-        if((c->bounce[26]&0x60)||lba[0]||lba[1]||lba[2]!=9)continue;
+        if((c->bounce[26]&0x60)||lbaf>c->bounce[25]||lba[0]||lba[1]||
+           (lba[2]!=9&&lba[2]!=12)||(c->bounce[29]&7))continue;
+        u32 unit=1u<<(lba[2]-9);
         memcpy(&d.sectors,c->bounce,8);
-        Namespace *ns=alloc(sizeof *ns,16);ns->c=c;ns->id=ids[i];d.ctx=ns;
+        if(!d.sectors||d.sectors>~0ull/unit)continue;
+        d.logical_bytes=unit*512;d.sectors*=unit;
+        Namespace *ns=alloc(sizeof *ns,16);ns->c=c;ns->id=ids[i];ns->unit=unit;d.ctx=ns;
         drive_add(&d);
     }
 }

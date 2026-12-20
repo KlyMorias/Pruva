@@ -49,7 +49,7 @@ static void scan(void){
     removable_probe();
     sources=0;
     for(int i=0;i<removable_count;i++)if(fat_find(media+sources,removable+i))sources++;
-    if(volume&&disk_existing(volume,payload->uuid)&&fat_mount(media+sources,volume,SHARE_LBA,share_sectors(volume->sectors)))sources++;
+    if(volume&&disk_existing(volume,payload->uuid)&&fat_mount(media+sources,volume,disk_plan(volume).share,disk_plan(volume).length))sources++;
     epoch=usb_media_epoch;
     select_source(0);
 }
@@ -175,7 +175,7 @@ void transfer_draw(Rect r){
     chip(box(x+118,y+3,117,34),MODE,1,"Dışa aktar",mode);
     if(!mode)tool(box(x+w-37,y+1,37,37),REFRESH,0,S_REFRESH,"Yenile · F5",false);
     char target[56]="Hedef   /   PRUVAPAY";
-    if(mode&&volume)FMT(target,"PRUVAPAY   ·   %u MiB",share_sectors(volume->sectors)>>11);
+    if(mode&&volume)FMT(target,"PRUVAPAY   ·   %u MiB",disk_plan(volume).length>>11);
     endtext(x+w-(mode?3:48),y+20,M13,th.subtle,mode?target:volume?"USB ve paylaşım":"USB   /   Salt okunur");
     int pos=y+61;
     if(!mode&&sources){

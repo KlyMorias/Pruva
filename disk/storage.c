@@ -2,16 +2,37 @@
 Drive drives[MAX_DRIVES];
 int drive_count;
 static u8 scratch[IO_SECTORS*512] ALIGN(4096);
+/* The drivers only see complete native blocks. Reads and writes are
+ * serialized by the kernel. Keep the partial block separate from the
+ * shared verification scratch space, which may itself be the caller. */
+static u8 partial[4096] ALIGN(4096);
 static bool rw(Drive *d,u64 lba,u32 count,void *buf,bool write) {
     if(!d||!buf||!d->transfer||lba>=d->sectors||count>d->sectors-lba)return false;
-    for(u32 pos=0;pos<count;){
-        u32 n=min(IO_SECTORS,count-pos);
-        if(!d->transfer(d->ctx,lba+pos,n,(u8*)buf+pos*512,write)){
-            logf_("Disk IO error %s sector=%lu n=%u write=%d\n",d->bus,lba+pos,n,write);return false;
+    u32 unit=d->logical_bytes?d->logical_bytes/512:1;
+    if(!unit||unit>8||(unit&(unit-1))||d->sectors%unit||
+       (d->logical_bytes&&d->logical_bytes%512))return false;
+    u8 *p=buf;
+    while(count){
+        u32 skip=lba%unit;
+        u32 n=count>IO_SECTORS?IO_SECTORS:count;
+        if(skip||n<unit){
+            u64 block=lba-skip;
+            if(n>unit-skip)n=unit-skip;
+            if(!d->transfer(d->ctx,block,unit,partial,false))goto fail;
+            if(write){
+                memcpy(partial+skip*512,p,n*512);
+                if(!d->transfer(d->ctx,block,unit,partial,true))goto fail;
+            }else memcpy(p,partial+skip*512,n*512);
+        }else{
+            n-=n%unit;
+            if(!d->transfer(d->ctx,lba,n,p,write))goto fail;
         }
-        pos+=n;
+        p+=n*512;lba+=n;count-=n;
     }
     return true;
+fail:
+    logf_("Disk IO error %s sector=%lu remaining=%u write=%d\n",d->bus,lba,count,write);
+    return false;
 }
 bool disk_read(Drive *d,u64 lba,u32 count,void *data){return rw(d,lba,count,data,false);}
 bool volume_write(Drive *d,u64 lba,u32 count,const void *data){return rw(d,lba,count,(void*)data,true);}
@@ -40,16 +61,18 @@ bool volume_verify(Drive *d,u64 lba,u32 count,const void *data){
     return true;
 }
 bool disk_probe_blank(Drive *d){
-    return d&&d->sectors>=DISK_MIN&&disk_empty_range(d,0,64)&&disk_empty_range(d,d->sectors-64,64);
+    return d&&d->flush&&valid_plan(disk_plan(d))&&disk_empty_range(d,0,64)&&disk_empty_range(d,d->sectors-64,64);
 }
 bool disk_tables(Drive *d,const u8 uuid[16],bool before_mbr){
-    _Static_assert(IO_SECTORS>=34+TAIL_SECTORS,"GPT scratch storage");
-    u8 *tail=scratch+34*512;
-    if(!d||!uuid||d->sectors<DISK_MIN||!disk_read(d,0,34,scratch)||
-       memcmp(scratch+512,"EFI PART",8)||memcmp(scratch+512+56,uuid,16)||
-       !disk_read(d,d->sectors-TAIL_SECTORS,TAIL_SECTORS,tail)||
-       !gpt_matches(scratch,tail,uuid,d->sectors,before_mbr))return false;
-    unsigned count=layout_profiles(scratch);
+    _Static_assert(IO_SECTORS>=64+3*MAX_UNIT,"GPT scratch storage");
+    if(!d||!uuid)return false;
+    DiskPlan plan=disk_plan(d);
+    if(!valid_plan(plan))return false;
+    u8 *tail=scratch+plan.bios*512,*header=scratch+plan.unit*512;
+    if(!disk_read(d,0,plan.bios,scratch)||memcmp(header,"EFI PART",8)||
+       memcmp(header+56,uuid,16)||!disk_read(d,d->sectors-plan.tail,plan.tail,tail)||
+       !gpt_matches(scratch,tail,uuid,plan,before_mbr))return false;
+    unsigned count=layout_profiles(scratch,plan);
     if(d->profiles&&d->profiles!=count)return false;
     d->profiles=count;
     return true;
@@ -57,10 +80,10 @@ bool disk_tables(Drive *d,const u8 uuid[16],bool before_mbr){
 bool disk_partitioned(Drive *d,const u8 uuid[16],bool before_mbr){
     if(!disk_tables(d,uuid,before_mbr))return false;
     Payload h;
-    u64 system=SYS_LBA;
+    u64 system=disk_plan(d).system;
     if(!before_mbr&&boot&&boot->recovery){
         if(!payload||!payload->installed||memcmp(uuid,payload->uuid,16))return false;
-        system=BACKUP_LBA;
+        system+=SYSTEM_SECTORS;
     }
     return disk_read(d,system,1,&h)&&valid_header(&h)&&
            (h.installed==1||h.installed==2)&&!memcmp(h.uuid,uuid,16);
@@ -74,9 +97,9 @@ void disk_capacity(char *s,int cap,u64 sectors){
     else fmt(s,cap,"%lu,%lu TiB",sectors>>31,((sectors&0x7fffffff)*10)>>31);
 }
 void drive_add(const Drive *d){
-    if(drive_count==MAX_DRIVES||!d->sectors)return;
+    if(drive_count==MAX_DRIVES||!d->sectors||!disk_plan(d).unit)return;
     drives[drive_count]=*d;
-    logf_("Drive %d: %s %s sectors=%lu\n",drive_count,d->bus,d->model,d->sectors);
+    logf_("Drive %d: %s %s sectors=%lu block=%u\n",drive_count,d->bus,d->model,d->sectors,d->logical_bytes?d->logical_bytes:512);
     drive_count++;
 }
 #ifndef HOSTED
