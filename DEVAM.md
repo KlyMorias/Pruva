@@ -29,10 +29,11 @@ git log --all --oneline --decorate --graph -12
 | `main` | Çalışan kaynaklar, testler, geliştirme araçları ve devir rehberi |
 | `vm-2026.12-01` | İlk korunan sürüm. Kod `580ac6f`, kılavuzla birlikte `5460b86` |
 | `vm-2026.12-02` | Dahili 4Kn, 512e sınamaları, Docker araçları ve `tools/devir` |
+| `vm-2026.12-03` | Profil doğrulaması, kullanılabilir alan ve onaylı düzenleme |
 
-`work/4kn` ve `work/dev-env` dalları ana dala alındı. Eski `9a563c7` taslağını ve önceki devir paketindeki 4Kn yamasını tekrar uygulama. Sonraki çalışmalara güncel `origin/main` üzerinden başla. Varsa henüz birleşmemiş dalları kontrol et.
+`work/4kn`, `work/dev-env` ve `work/storage-care` dalları ana dala alındı. Eski `9a563c7` taslağını ve önceki devir paketindeki 4Kn yamasını tekrar uygulama. Sonraki çalışmalara güncel `origin/main` üzerinden başla. Varsa henüz birleşmemiş dalları kontrol et.
 
-**Sıradaki iş** gerçek PC uyumluluğunu, veri güvenliğini ve günlük kullanımı geliştir. Önceliklerden biri kurulu diskte yeterli alan varken büyük dosyalarla çalışmayı kolaylaştırmak. [Derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Çalışırken düzenli kayıt noktaları oluştur, çalışmayan taslakları ayrı bir dalda tut ve bu dosyayı güncel bırak. Yeni kayıtları yetkili özel depoya gönderip uzak dalın aynı commit’te olduğunu doğrula. Çevrimdışı kopya için temiz ana dalda `tools/devir` çalıştır.
+**Sıradaki iş** gerçek PC uyumluluğunu, veri güvenliğini ve günlük kullanımı geliştir. Pusula’da büyük dosyalar için kullanıcının onayından sonra diske doğrudan indirme ve kesintide güvenli iptal üzerinde çalış. Ağ denemelerini yerel bir sunucuyla yap. [Derleme notlarına](docs/GELISTIRME.md) göre QEMU testleri yap. Çalışırken düzenli kayıt noktaları oluştur, çalışmayan taslakları ayrı bir dalda tut ve bu dosyayı güncel bırak. Yeni kayıtları yetkili özel depoya gönderip uzak dalın aynı commit’te olduğunu doğrula. Çevrimdışı kopya için temiz ana dalda `tools/devir` çalıştır.
 
 ## Ürün öncelikleri
 
@@ -49,6 +50,8 @@ git log --all --oneline --decorate --graph -12
 `work/4kn` üzerinde `make check-volume check-blocks check-exfat layouts` ile `python3 tests/native_disk.py` geçti. NVMe ve VirtIO diskler gerçek 4096 baytlık mantıksal sektör bildirdi. 384 MiB sanal hedefte FAT32 EFI bölümü 272 MiB. İki GPT, FAT16 paylaşımı, Türkçe adlarla üç dışa aktarma, yedek sistemden açılış, açık onaylı onarım ve onarım sonrasında tüm diskin birebir SHA-256 eşleşmesi doğrulandı. Dört profil ve hata enjeksiyonu RAM diskte sınandı. `tests/blocks.py --vm` ile `tests/exfat.py --native4k` harici salt okunur aygıtlara yöneliktir.
 
 Ayrı Docker ortamında temiz derleme ile üretilen ilk ISO ana makinedeki ISO ile eşleşti. BIOS, UEFI, SATA ve GET form sınamaları konteynerde de geçti. `make check-blocks` ATA IDENTIFY için 512n, 512e, 4Kn ve geçersiz değerleri sınar. QEMU ile 512e SATA ve IDE kurulumu, 512 baytlık SATA ve IDE kurulumu ve medyasız soğuk açılışlar sınandı.
+
+Depolama yöneticisi için `make check-packing` 7.000 yerleşimi ve 148.081 kopyalama hedefini sınadı. SATA ve yerel 4Kn NVMe sanal disklerinde kaydedilmiş iki büyük dosya, düzenleme sonrası soğuk açılışta kaynaklarıyla eşleşti. F5 ve ilk denetim aşamasında iptal, diskin tamamını birebir aynı bıraktı. `make check-volume` ilk ve ikinci PruvaFS kayıtlarında hata enjeksiyonu ile şifreli ve düz profil testlerini içerir.
 
 ## Sınırlar
 

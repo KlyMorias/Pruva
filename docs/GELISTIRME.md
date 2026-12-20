@@ -59,10 +59,11 @@ Testlerin geçici alanı `.work/` dizinidir. Kurulum testleri aynı isimli test 
 Ek testler için örnekler aşağıda.
 
 ~~~sh
-make layouts check-office check-publish check-blocks check-agenda
+make layouts check-office check-publish check-blocks check-packing check-agenda
 python3 tests/install.py ide nvme virtio virtio1
 python3 tests/install.py sata512e ide512e
 python3 tests/native_disk.py
+python3 tests/care.py sata nvme4k
 python3 tests/hid_vm.py --all
 python3 tests/blocks.py --vm
 python3 tests/exfat.py --native4k
@@ -72,6 +73,14 @@ python3 tests/recorder.py
 ~~~
 
 `tests/native_disk.py` sıfırdan iki 384 MiB sanal diske kurar. QEMU cihazları, NVMe ve modern VirtIO üzerinden doğrudan 4096 baytlık mantıksal sektör sunar. Üst ve alt GPT tablolarını bağımsız olarak okur, FAT bölümlerini standart araçlarla denetler ve dışa aktarma ile onarımı dener. `tests/install.py sata512e ide512e` mantıksal 512, fiziksel 4096 baytlık aygıtlarla çalışır. QEMU’nun IDE aygıtı yerel 4096 baytlık mantıksal sektör sunmaz. ATA IDENTIFY ayrıştırıcısı için `make check-blocks` kullanılır.
+
+### PruvaFS denetimi
+
+Kurulu bir profilde **Ayarlar → Depolama → Alanı yönet** yolunu izle. Ayarlar açıkken `6`, ardından `F7` de aynı ekranı açar. Açılışta bekleyen belgeler kaydedilir. `F5` kayıtlı profili salt okunur denetler. Ekranda büyük dosyalar için halen ayrılmış alan, hemen kullanılabilecek alan ve en büyük kesintisiz alan ayrı hesaplanır. `F6` düzenleme planını açar. İkinci kaydın yenilenmesi için Boşluk ile açık onay ve ardından Enter gerekir. Düzenleme bütünlüğü doğrulanan verileri boş bloklara kopyalar. Dosyalar ve ortak kopyaları tek kayıtla güncellenir. Ardından ikinci kopya yenilenir. Durdurma, doğrulanmış bir kaydı geri almaz. Bu işlev profilin içeriğini denetler. EFI ve sistem kopyaları için Kurtarma, bağımsız bir arşiv için Yedek kullanılır.
+
+- `make check-packing` iki kayıt, ortak dosyalar, dolu alan ve kopyalama hedeflerini bağımsız bir blok haritasıyla karşılaştırır.
+- `make check-volume` veri, üst bilgi ve yazma hatalarını, iki kaydın ayrı ayrı kesilmesini, iptali ve soğuk açılışı RAM disklerde sınar.
+- `tests/care.py` yalnızca geçici diske kurar. USB örnekleri, kalıcı silme, hasarlı dosya ve onay denemeleri, önceki ve sonraki alan hesabı, iki dosyanın bağımsız SHA-256 karşılaştırması bu sınamanın parçalarıdır. Uygun bir önceki test kurulumu varsa `--reuse` takısı kullanılabilir.
 
 Bazı testler ana sistemde ilave araçlar ister. Bunlar arasında FFmpeg, ALSA geliştirme başlıkları, Poppler, Python için numpy, cryptography, icalendar, openpyxl, xlsxwriter, python-docx, PyMuPDF, pypdf, fonttools ve reportlab yer alır. Ayrıntılar her testin başında bulunur. `tests/net.py --trusted` ayrı bir geçici test kökü oluşturur. Bu kökü dağıtım görüntüsüne veya depoya ekleme.
 

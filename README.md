@@ -7,7 +7,7 @@ Pruva, x86-64 bilgisayarlar için Türkçe masaüstüne sahip bir işletim siste
 ## Ne çalışıyor?
 
 - BIOS ve x64 UEFI ile açılan ISO ve GPT disk görüntüsü. Bellekten deneme, boş diske grafik kurulum, ikinci sistem kopyası ve kurtarma.
-- PruvaFS, kullanıcı profilleri, isteğe bağlı şifreli profil, geri yükleme, salt okunur harici USB ve kurulu diskte FAT16 paylaşım alanı.
+- PruvaFS, dosya bütünlük denetimi ve boş alanı birleştirme, kullanıcı profilleri, isteğe bağlı şifreli profil, geri yükleme, salt okunur harici USB ve kurulu diskte FAT16 paylaşım alanı.
 - Pencere yönetimi, üç masa, arama, kısayollar, ekran yakalama ve pano. Cam görünümü ile siyah, beyaz, renkli veya şeffaf simgeler ayrı ayrı seçilebilir.
 - Dosyalar, Notlar, Yazı, Tablolar, PDF okuyucu, çizim, galeri, takvim, terminal, ses kaydı, müzik, video ve diğer yerleşik uygulamalar.
 - Pusula ile HTTP ve TLS 1.2 üzerinden basit sayfalar, sekmeler, resimler ve onaylı aynı kaynaklı GET aramaları. JavaScript, parola formları ve POST desteği yok.
