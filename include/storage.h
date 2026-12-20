@@ -12,10 +12,12 @@ struct Drive {
     void *ctx;
     bool (*transfer)(void *ctx,u64 sector,u32 count,void *buf,bool write);
     bool (*flush)(void *ctx);
-    /* Public read/write addresses always count 512-byte sectors. This
-     * optional native block size is used for external partition tables. */
+    /* Native logical block size. Public addresses still use 512-byte sectors. */
     unsigned logical_bytes;
 };
+static inline DiskPlan disk_plan(const Drive *d){
+    return layout_plan(d->sectors,d->logical_bytes);
+}
 extern Drive drives[MAX_DRIVES];
 extern int drive_count;
 void storage_init(void);
