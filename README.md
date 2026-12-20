@@ -21,7 +21,7 @@ Geliştirme sürümüdür. Sınamalar QEMU sanal makinelerinde yapılıyor. Fizi
 
 ## Hızlı başlangıç
 
-Gerekli araçlar kurulduktan sonra proje kökünde çalıştır.
+Docker ve Bash varsa `tools/dev` komutu araçları hazırlayıp sistemi derler. `tools/dev python3 tests/machine.py` ile açılış sınanır. Yerel araçlar kuruluysa proje kökünden doğrudan çalıştır.
 
 ~~~sh
 make -j4
