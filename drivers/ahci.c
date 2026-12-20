@@ -6,6 +6,7 @@ typedef struct {
     Reg *p;
     u8 *cmd,*fb,*tbl,*buf;
     bool ext;
+    u8 unit;
 } Ahci;
 enum { CLB=0, FB=2, IS=4, IE=5, CMD=6, TFD=8, SIG=9, SSTS=10, SERR=12, SACT=13, CI=14 };
 static bool wait_reg(Reg *r,u32 mask,u32 target,int ms){
@@ -25,6 +26,8 @@ static bool execute(Ahci *a,u8 command,u64 l,u32 n,void *buf,bool wr){
     u8 *fis=a->tbl;
     fis[0]=0x27;fis[1]=0x80;fis[2]=command;
     if(command!=0xec){
+        if(!a->unit||l%a->unit||n%a->unit)return false;
+        l/=a->unit;n/=a->unit;
         fis[4]=l;fis[5]=l>>8;fis[6]=l>>16;fis[7]=0x40;
         if(a->ext){fis[8]=l>>24;fis[9]=l>>32;fis[10]=l>>40;}
         else fis[7]|=(l>>24)&15;
@@ -42,7 +45,7 @@ static bool execute(Ahci *a,u8 command,u64 l,u32 n,void *buf,bool wr){
 }
 static bool transfer(void *ctx,u64 l,u32 n,void *buf,bool wr){
     Ahci *c=ctx;
-    if(!c->ext&&l+n>0x10000000)return false;
+    if(!c->ext&&l+n>0x10000000ull*c->unit)return false;
     return execute(c,wr?(c->ext?0x35:0xca):(c->ext?0x25:0xc8),l,n,buf,wr);
 }
 static bool flush(void *ctx){Ahci *c=ctx;return execute(c,c->ext?0xea:0xe7,0,0,NULL,false);}
@@ -62,6 +65,7 @@ static void probe(Reg *port){
     if(!execute(a,0xec,0,1,id,false))return;
     Drive d={.ctx=a,.transfer=transfer,.flush=flush};
     if(!ata_identity(&d,id))return;
+    a->unit=d.logical_bytes/512;
     COPY(d.bus,"SATA");a->ext=!!(id[83]&(1<<10));drive_add(&d);
 }
 void ahci_detect(Pci *p){

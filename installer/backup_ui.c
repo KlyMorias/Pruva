@@ -57,7 +57,7 @@ static void scan(void){
     removable_probe();
     for(int i=0;i<removable_count;i++)if(fat_find(devices+device_count,removable+i))device_count++;
     if(volume&&disk_existing(volume,payload->uuid)&&
-       fat_mount(devices+device_count,volume,SHARE_LBA,share_sectors(volume->sectors)))device_count++;
+       fat_mount(devices+device_count,volume,disk_plan(volume).share,disk_plan(volume).length))device_count++;
     epoch=usb_media_epoch;
     choose_source(0);
 }

@@ -41,19 +41,20 @@ void virtio_block_detect(Pci *p){
     Block *b=alloc(sizeof *b,64);
     if(!virt_start(p,&b->dev,FLUSH,READ_ONLY|BLK_SIZE,8))return;
     volatile u32 *cfg=(volatile u32*)b->dev.device;
-    if((b->dev.features&READ_ONLY)||
-       ((b->dev.features&BLK_SIZE)&&(b->dev.device_size<24||cfg[5]!=512))){
-        logf_("VirtIO disk skipped: not writable or not 512B\n");
+    u8 generation=b->dev.cfg->generation;
+    bool declared=b->dev.features&BLK_SIZE;
+    u32 bytes=declared?(b->dev.device_size>=24?cfg[5]:0):512;
+    if((b->dev.features&READ_ONLY)||(bytes!=512&&bytes!=4096)){
+        logf_("VirtIO disk skipped: read-only or unsupported block size\n");
         virt_disable(&b->dev);return;
     }
-    u8 generation=b->dev.cfg->generation;
     u64 sectors=cfg[0]|(u64)cfg[1]<<32;
-    if(generation!=b->dev.cfg->generation||!sectors||!virt_queue(&b->dev,&b->q,0,16)){
+    if(generation!=b->dev.cfg->generation||!sectors||sectors%(bytes/512)||!virt_queue(&b->dev,&b->q,0,16)){
         virt_disable(&b->dev);return;
     }
     b->buf=alloc(IO_SECTORS*512,4096);
     if(!virt_ready(&b->dev)){virt_disable(&b->dev);return;}
-    Drive d={.model="VirtIO Block",.bus="VirtIO",.ctx=b,.sectors=sectors,.transfer=transfer,.flush=flush};
+    Drive d={.model="VirtIO Block",.bus="VirtIO",.ctx=b,.sectors=sectors,.logical_bytes=bytes,.transfer=transfer,.flush=flush};
     FMT(d.serial,"PCI-%02x:%02x.%x",p->bus,p->slot,p->func);
     drive_add(&d);
 }

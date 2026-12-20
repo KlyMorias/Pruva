@@ -34,9 +34,9 @@ int main(void) {
     writeall(usb,lay.front,sizeof lay.front);
     writeall(usb,media,used);writeall(usb,media+h.efi,h.mbr-h.efi);
     fseek(usb,SHARE_LBA*512,SEEK_SET);
-    writeall(usb,lay.share,sizeof lay.share);
+    writeall(usb,lay.share,SHARE_FRONT*512);
     fseek(usb,(DISK_MIN-TAIL_SECTORS)*512,SEEK_SET);
-    writeall(usb,lay.tail,sizeof lay.tail);assert(!fclose(usb));
+    writeall(usb,lay.tail,TAIL_SECTORS*512);assert(!fclose(usb));
     assert(layout_cd(cd,p));
     FILE *esp=newfile("iso/efi.img");writeall(esp,cd,sizeof cd);assert(!fclose(esp));
     FILE *bios=newfile("iso/bios.img"),*loader=fopen("eltorito.bin","rb");

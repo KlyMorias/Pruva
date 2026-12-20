@@ -11,10 +11,11 @@
 
 enum { CHUNK=1024, LIVE=2 };
 Service service;
-static const u32 starts[]={SYS_LBA,BACKUP_LBA};
 static struct {
     Drive *disk;
     u64 sectors;
+    DiskPlan plan;
+    u32 starts[2];
     u8 id[16];
     Payload head[3];
     u8 *buf;
@@ -45,7 +46,7 @@ static bool change(void){return fail("Disk kimliği veya sistem dosyaları deği
 static bool marked(Drive *d,u8 id[16]){
     u8 sector[512];
     u32 marker;
-    if(!d||d->sectors<DISK_MIN||!disk_read(d,BIOS_LBA,1,sector))return false;
+    if(!d||!valid_plan(disk_plan(d))||!disk_read(d,disk_plan(d).bios,1,sector))return false;
     memcpy(&marker,sector+BOOT_MARK_OFF,4);
     if(marker!=BOOT_MARK)return false;
     memcpy(id,sector+32,16);
@@ -59,7 +60,7 @@ static bool identity(void){
     u8 id[16];
     Drive *d=work.disk;
     if(service.index<0||service.index>=drive_count||d!=drives+service.index||
-       !d->flush||d->sectors!=work.sectors||!marked(d,id)||memcmp(id,work.id,16))return false;
+       !d->flush||d->sectors!=work.sectors||disk_plan(d).unit!=work.plan.unit||!marked(d,id)||memcmp(id,work.id,16))return false;
     if(service.online)
         return d==volume&&!fs_locked&&!fs_failed&&payload->installed&&
             !memcmp(id,payload->uuid,16)&&((payload->installed==2)==fs_encrypted);
@@ -70,13 +71,13 @@ static bool geometry(void){
     for(int i=0;i<drive_count;i++){
         if(i==service.index||drives[i].sectors<DISK_MIN)continue;
         u8 sector[512];
-        if(!disk_read(drives+i,1,1,sector))return false;
+        if(!disk_read(drives+i,disk_plan(drives+i).unit,1,sector))return false;
         if(!memcmp(sector,"EFI PART",8)&&!memcmp(sector+56,work.id,16))return false;
     }
     u8 *data=page_acquire(SYSTEM_FRONT*2);
     if(!data)return false;
-    bool ok=disk_read(work.disk,ESP_LBA,SYSTEM_FRONT/512,data)&&
-            system_directory(data,data+SYSTEM_FRONT,work.id);
+    bool ok=disk_read(work.disk,ESP_LBA,work.plan.system-ESP_LBA,data)&&
+            system_directory(data,data+SYSTEM_FRONT,work.id,work.plan);
     page_release(data);
     return ok;
 }
@@ -84,14 +85,20 @@ static bool geometry(void){
  * different boot protocol or set of notices requires new media support. */
 static bool compatible(void){
     const u8 *src=(const u8*)payload;
-    u8 stage[STAGE_BYTES],mbr[512];
-    memcpy(stage,src+payload->bios,sizeof stage);
+    u8 stage[STAGE_BYTES]={0},mbr[512],expect[440]={0};
+    if(work.plan.unit==1){
+        memcpy(stage,src+payload->bios,sizeof stage);
+        memcpy(expect,src+payload->mbr,sizeof expect);
+    }
     memcpy(stage+32,work.id,16);
     u32 magic=BOOT_MARK;
     memcpy(stage+BOOT_MARK_OFF,&magic,4);
-    return disk_read(work.disk,0,1,mbr)&&!memcmp(mbr,src+payload->mbr,440)&&
-           volume_verify(work.disk,BIOS_LBA,STAGE_BYTES/512,stage)&&
-           volume_verify(work.disk,LOADER_LBA,(payload->mbr-payload->efi)/512,src+payload->efi);
+    u32 app=work.plan.system+2*SYSTEM_SECTORS;
+    u32 notices=app+align_up(payload->ebytes/512,work.plan.unit);
+    return disk_read(work.disk,0,1,mbr)&&!memcmp(mbr,expect,440)&&
+           volume_verify(work.disk,work.plan.bios,STAGE_BYTES/512,stage)&&
+           volume_verify(work.disk,app,payload->ebytes/512,src+payload->efi)&&
+           volume_verify(work.disk,notices,(payload->mbr-payload->notices)/512,src+payload->notices);
 }
 static bool valid_slot(const Payload *h){
     return payload_shape(h)&&(h->installed==1||h->installed==2)&&!memcmp(h->uuid,work.id,16);
@@ -106,13 +113,15 @@ bool service_scan(int index){
     service=(Service){.index=index,.phase=SRV_CHECK,.online=payload->installed!=0};
     if(index<0||index>=drive_count)return fail("Uygun bir kurulum diski bulunamadı.");
     work.disk=drives+index;work.sectors=work.disk->sectors;
+    work.plan=disk_plan(work.disk);
+    work.starts[0]=work.plan.system;work.starts[1]=work.plan.system+SYSTEM_SECTORS;
     if(!marked(work.disk,work.id)||!geometry())return fail("Disk veya bölüm düzeni doğrulanamadı. Diske yazılmadı.");
     if(!payload_ok(payload))return fail("Çalışan sistemin bütünlük denetimi başarısız oldu.");
     work.buf=page_acquire(CHUNK*512);
     if(!work.buf)return fail("Doğrulama için yeterli bellek yok.");
     for(int i=0;i<2;i++){
         Payload *h=&work.head[i];
-        if(!disk_read(work.disk,starts[i],1,h))return io_fail();
+        if(!disk_read(work.disk,work.starts[i],1,h))return io_fail();
         if(valid_header(h)&&!valid_slot(h))return change();
         work.match[i]=same_body(h,payload);
         if(valid_slot(h))service.build[i]=h->checksum;
@@ -148,7 +157,7 @@ static void scan_chunk(void){
     Payload *h=&work.head[i];
     if(valid_slot(h)){
         u32 n=min(CHUNK,h->size/512-work.offset);
-        if(!disk_read(work.disk,starts[i]+work.offset,n,work.buf)){io_fail();return;}
+        if(!disk_read(work.disk,work.starts[i]+work.offset,n,work.buf)){io_fail();return;}
         if(work.match[i]&&memcmp(work.buf,(const u8*)payload+work.offset*512,n*512))work.match[i]=false;
         work.crc=crc32_more(work.crc,work.buf,n*512);
         work.offset+=n;
@@ -163,7 +172,7 @@ static void scan_chunk(void){
 
 static bool headers(void){
     for(int i=0;i<2;i++)
-        if(!volume_verify(work.disk,starts[i],1,&work.head[i]))return false;
+        if(!volume_verify(work.disk,work.starts[i],1,&work.head[i]))return false;
     return true;
 }
 static void plan(int src,int dst){
@@ -201,8 +210,8 @@ static bool copy_chunk(void){
     if(!work.offset){
         if(!geometry()||!headers())return false;
         Payload blank={0};
-        if(!volume_write(d,starts[dst],1,&blank)||!disk_flush(d)||
-           !volume_verify(d,starts[dst],1,&blank))return false;
+        if(!volume_write(d,work.starts[dst],1,&blank)||!disk_flush(d)||
+           !volume_verify(d,work.starts[dst],1,&blank))return false;
         work.head[dst]=blank;
         service.good[dst]=false;
         work.offset=1;
@@ -212,13 +221,13 @@ static bool copy_chunk(void){
     int used=clamp((int)(h->size/512)-(int)work.offset,0,n);
     if(used){
         if(src==LIVE)memcpy(work.buf,(const u8*)payload+work.offset*512,used*512);
-        else if(!disk_read(d,starts[src]+work.offset,used,work.buf))return false;
+        else if(!disk_read(d,work.starts[src]+work.offset,used,work.buf))return false;
     }
     if(used<n)memset(work.buf+used*512,0,(n-used)*512);
     bool checking=service.phase==SRV_VERIFY;
     if(checking){
-        if(!volume_verify(d,starts[dst]+work.offset,n,work.buf))return false;
-    }else if(!volume_write(d,starts[dst]+work.offset,n,work.buf))return false;
+        if(!volume_verify(d,work.starts[dst]+work.offset,n,work.buf))return false;
+    }else if(!volume_write(d,work.starts[dst]+work.offset,n,work.buf))return false;
     work.crc=crc32_more(work.crc,work.buf,used*512);
     work.offset+=n;
     service.percent=(work.part*100+checking*50+50*work.offset/SYSTEM_SECTORS)/work.count;
@@ -230,8 +239,8 @@ static bool copy_chunk(void){
         service.phase=SRV_VERIFY;work.offset=1;
         return true;
     }
-    if(!geometry()||!headers()||!volume_write(d,starts[dst],1,h)||!disk_flush(d)||
-       !volume_verify(d,starts[dst],1,h))return false;
+    if(!geometry()||!headers()||!volume_write(d,work.starts[dst],1,h)||!disk_flush(d)||
+       !volume_verify(d,work.starts[dst],1,h))return false;
     work.head[dst]=*h;
     service.good[dst]=true;service.build[dst]=h->checksum;
     work.offset=0;
