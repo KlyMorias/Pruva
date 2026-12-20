@@ -21,17 +21,17 @@ typedef struct {
     char *body;
     char redirect[URL_SIZE];
 } Response;
-extern Response response;
-bool http_begin(const Address *addr);
-void http_cancel(void);
-void http_pump(void);
-void *http_take_file(void);
-/* A top-level navigation may opt into a large-file offer. No consumer
- * runs until a separate, explicit accept on this same connection. */
+/* One request owns its TCP callbacks, receive ring, decoder and TLS state.
+ * Only a top-level navigation may set offer_limit. No stream consumer runs
+ * until a separate explicit accept on the same connection. */
+typedef struct Http Http;
 typedef bool (*HttpConsume)(const u8 *bytes,u32 count);
-void http_offer_limit(u32 bytes);
-bool http_accept(HttpConsume consume);
-static inline bool http_loading(void){return response.phase>HTTP_IDLE&&response.phase<HTTP_READY;}
+Http *http_begin(const Address *addr,u32 offer_limit);
+const Response *http_poll(Http *h);
+void *http_take_file(Http *h);
+bool http_accept(Http *h,HttpConsume consume);
+void http_cancel(Http **owner);
+void http_disconnect(void);
 /* Parsing is isolated from TCP so framing can be tested without a NIC. */
 typedef struct {
     char *bytes;

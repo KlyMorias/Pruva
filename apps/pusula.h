@@ -19,6 +19,7 @@ typedef struct {
     u32 saved_version;
     Search match;
     const char *problem;
+    Http *request;
     Response reply;
     Article *page;
     u8 *file;

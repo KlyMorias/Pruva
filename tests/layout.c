@@ -33,7 +33,6 @@ u64 heap_used;
 bool ps2_keyboard=true,ps2_mouse=true,usb_keyboard,usb_mouse;
 Network net;
 void network_refresh(void){}
-Response response;
 static u64 clock_ms=1500;
 void *alloc(size_t n,size_t a){
     void *p;assert(!posix_memalign(&p,max(8,a),n));memset(p,0,n);heap_used+=n;return p;
@@ -57,12 +56,11 @@ bool sound_video(PcmSource s){(void)s;return true;}
 u32 sound_queued(void){return 0;}
 const char *sound_name(void){return "Sanal ses kartı";}
 bool web_connected(void){return false;}
-bool http_begin(const Address *a){(void)a;return false;}
-void http_pump(void){}
-void http_offer_limit(u32 bytes){(void)bytes;}
-bool http_accept(HttpConsume consume){(void)consume;return false;}
-void *http_take_file(void){return NULL;}
-void http_cancel(void){}
+Http *http_begin(const Address *a,u32 limit){(void)a;(void)limit;return NULL;}
+const Response *http_poll(Http *h){(void)h;return NULL;}
+bool http_accept(Http *h,HttpConsume consume){(void)h;(void)consume;return false;}
+void *http_take_file(Http *h){(void)h;return NULL;}
+void http_cancel(Http **owner){*owner=NULL;}
 static void check_filter(void){
     for(int iter=0;iter<23;iter++){
         int w=1+rand()%605,h=1+rand()%330;

@@ -7,7 +7,8 @@
 #define MEM_ALIGNMENT 8
 #define MEM_SIZE (256*1024)
 #define MEMP_NUM_TCP_SEG 64
-#define MEMP_NUM_TCP_PCB 5
+/* Six simultaneous tab requests plus closing connections. */
+#define MEMP_NUM_TCP_PCB 10
 #define PBUF_POOL_SIZE 48
 #define IP_OPTIONS_ALLOWED 0
 #define LWIP_DHCP 1

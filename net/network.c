@@ -57,7 +57,7 @@ void network_init(void){
  * A warm screen lock keeps the established session and lease intact. */
 void network_refresh(void){configured=false;}
 static void apply(const EthernetConfig *cfg){
-    if(http_loading())http_cancel();
+    http_disconnect();
     if(netif_dhcp_data(&wired))dhcp_release_and_stop(&wired);
     netif_set_down(&wired);
     netif_set_link_down(&wired);

@@ -24,6 +24,14 @@ class Downloads(Site):
     def do_GET(self):
         self.server.paths.append(self.path)
         self.close_connection = True
+        if self.path in ('/onay', '/indir', '/oku'):
+            text = '<title>Kıyı</title><p>Farklı sekmede açık kalan sayfa.</p>'.encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Content-Length', str(len(text)))
+            self.end_headers()
+            self.wfile.write(text)
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
         self.send_header('Content-Disposition', 'attachment; filename="../../remote.pva"')
@@ -63,6 +71,19 @@ def approve(v, srv, old):
     srv.send_more.set()
 
 
+def read_in_other_tab(v, server, scheme, route):
+    mark = len(v.read())
+    v.key('ctrl-t', .37)
+    v.wait('Pusula: tab=2 count=2', 6, mark)
+    v.text(f'{scheme}://10.0.2.2:{server.server_port}/{route}\n', .107)
+    v.wait('Reader:', 12, mark)
+    v.clean_shot('second-' + route)
+    v.key('ctrl-w', .45)
+    v.wait('Pusula: tab=1 count=1', 6, mark)
+    assert 'transfer cancelled' not in v.read()[mark:]
+    assert 'saved file' not in v.read()[mark:]
+
+
 def exercise(folder, trusted=False):
     scheme = 'https' if trusted else 'http'
     label = 'fetch-tls' if trusted else 'fetch'
@@ -85,6 +106,8 @@ def exercise(folder, trusted=False):
             v.launch('pus')
             mark = begin(v, server, scheme, 'hayir')
             v.clean_shot('offer')
+            read_in_other_tab(v, server, scheme, 'onay')
+            assert not server.send_more.is_set()
             v.key('ctrl-s', .38)
             v.clean_shot('name')
             v.key('esc', .32)
@@ -100,6 +123,8 @@ def exercise(folder, trusted=False):
             old = begin(v, server, scheme, 'dur')
             approve(v, server, old)
             v.wait('transfer first block verified', 20, old)
+            read_in_other_tab(v, server, scheme, 'indir')
+            assert not server.release_stop.is_set()
             v.clean_shot('cancel')
             v.key('esc', .45)
             v.wait('transfer cancelled', 7, old)
@@ -111,7 +136,12 @@ def exercise(folder, trusted=False):
             assert 'PruvaFS: saved' not in v.read() and 'Pusula: saved file' not in v.read()
             print('PASS', scheme, 'cancelled and incomplete transfers not published', flush=True)
             old = begin(v, server, scheme, 'kiyi')
-            approve(v, server, old)
+            v.key('ctrl-s', .4)
+            v.key('ret', .27)
+            v.wait('Pusula: transfer started', 8, old)
+            read_in_other_tab(v, server, scheme, 'oku')
+            assert not server.send_more.is_set()
+            server.send_more.set()
             v.wait('transfer first block verified', 20, old)
             v.clean_shot('progress')
             v.key('ctrl-t', .38)
@@ -121,7 +151,9 @@ def exercise(folder, trusted=False):
             v.wait('PruvaFS: saved generation=3', 10, old)
             v.clean_shot('saved')
             assert 'PANIC' not in v.read()
-        assert server.paths == ['/hayir.bin', '/dur.bin', '/yarim.bin', '/kiyi.bin'], server.paths
+        assert server.paths == [
+            '/hayir.bin', '/onay', '/dur.bin', '/indir', '/yarim.bin', '/kiyi.bin', '/oku'
+        ], server.paths
     with Desk(label + '-cold', source=None, disk=disk, chipset='q35', efi=True) as v:
         v.ready()
         v.wait('generation=3', 8)

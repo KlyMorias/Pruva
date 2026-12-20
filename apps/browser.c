@@ -1,11 +1,12 @@
-/* Each tab owns its document, scroll position, selection and history.
- * There is one HTTP transport. Explicit navigations are queued, and the
- * UI remains responsive if the user switches tabs during a request. */
+/* Each tab owns its request, document, scroll position and history.
+ * A paused offer must not block another navigation or lose its connection.
+ * Disk writes and the optional image decoder have one owner each. */
 #include "pusula.h"
 #include "exchange.h"
 #include "download.h"
 
-static WebTab store[MAX_TABS],*fetching;
+static WebTab store[MAX_TABS],*saving,*image_tab;
+static Http *image_request;
 WebTab *tabs[MAX_TABS],*tab;
 int web_count;
 
@@ -19,7 +20,12 @@ static Raster raster;
 static u32 held;
 static u64 progress_shown;
 static void cancel_image(void){
-    if(fetch_image){http_cancel();fetching=NULL;fetch_image=0;}
+    http_cancel(&image_request);
+    image_tab=NULL;fetch_image=0;
+}
+static void stop_request(WebTab *t){
+    if(t==saving){download_cancel();saving=NULL;}
+    http_cancel(&t->request);
 }
 static void cancel_decode(void){
     if(decoding){raster_end(&raster);decoding=NULL;decode_image=0;}
@@ -28,7 +34,7 @@ void web_pictures(void){
     if(!tab->page||!tab->page->images){toast(S_IMAGE,"Sayfada aynı siteden gösterilebilecek görsel yok.");return;}
     tab->pictures=!tab->pictures;
     if(!tab->pictures){
-        if(fetching==tab)cancel_image();
+        if(image_tab==tab)cancel_image();
         if(decoding==tab&&decode_image)cancel_decode();
     }
     tab->reflow=0;dirty=true;
@@ -36,7 +42,7 @@ void web_pictures(void){
 }
 static void clear_document(WebTab *t){
     if(decoding==t)cancel_decode();
-    if(fetching==t)cancel_image();
+    if(image_tab==t)cancel_image();
     for(int i=1;i<=t->finished;i++){
         RasterImage *b=t->inline_image+i;
         if(b->pixels){
@@ -47,7 +53,7 @@ static void clear_document(WebTab *t){
     }
     t->finished=t->received=0;
     t->pictures=t->preview_pending=t->save_pending=false;
-    if(t==fetching){download_cancel();http_cancel();fetching=NULL;}
+    stop_request(t);
     if(t->page)page_release(t->page);
     if(t->preview)page_release(t->preview);
     if(t->file)page_release(t->file);
@@ -59,7 +65,7 @@ static void clear_document(WebTab *t){
     t->reply=(Response){0};t->problem=NULL;
 }
 static void queue(WebTab *t,const Address *address){
-    cancel_image();
+    if(image_tab==t)cancel_image();
     t->reply=(Response){.addr=*address,.phase=HTTP_RESOLVING};
     t->queued=true;
 }
@@ -93,7 +99,7 @@ int web_index(void){
 void web_select(int index){
     if(web_count){
         tab=tabs[(index+web_count)%web_count];dirty=true;
-        if(fetch_image&&fetching!=tab)cancel_image();
+        if(image_tab&&image_tab!=tab)cancel_image();
         logf_("Pusula: tab=%d count=%d\n",web_index()+1,web_count);
     }
 }
@@ -120,7 +126,7 @@ void web_close(void){
         clear_document(tabs[i]);secure_erase(tabs[i],sizeof *tab);
         tabs[i]=NULL;
     }
-    tab=fetching=NULL;web_count=0;
+    tab=NULL;web_count=0;
 }
 void web_begin(int arg){
     (void)arg;
@@ -213,15 +219,18 @@ static void next_image(void){
        address.port!=base->port||address.secure!=base->secure||strcmp(address.host,base->host)){
         publish(tab,index,(RasterImage){0});return;
     }
-    fetching=tab;fetch_image=index;
-    http_begin(&address);
+    image_request=http_begin(&address,0);
+    if(!image_request){publish(tab,index,(RasterImage){0});return;}
+    image_tab=tab;fetch_image=index;
 }
-static void complete_image(void){
-    bool accepted=response.phase==HTTP_READY&&response.download&&response.body&&
-        response.length>0&&response.length<=4*1024*1024&&!response.redirect[0]&&
-        (!strcmp(response.suffix,".jpg")||!strcmp(response.suffix,".png"));
-    if(accepted)decode(fetching,fetch_image,response.body,response.length);
-    else publish(fetching,fetch_image,(RasterImage){0});
+static void poll_image(void){
+    const Response *r=http_poll(image_request);
+    if(r&&r->phase<HTTP_READY)return;
+    bool accepted=r&&r->phase==HTTP_READY&&r->download&&r->body&&
+        r->length>0&&r->length<=4*1024*1024&&!r->redirect[0]&&
+        (!strcmp(r->suffix,".jpg")||!strcmp(r->suffix,".png"));
+    if(accepted)decode(image_tab,fetch_image,r->body,r->length);
+    else publish(image_tab,fetch_image,(RasterImage){0});
     cancel_image();
 }
 static void saved(WebTab *t,int id){
@@ -241,14 +250,15 @@ static bool store_file(int index,const char *value){
         modal_error("Dosya adı geçersiz.");return false;
     }
     if(tab->reply.streamed){
-        if(fetching!=tab||response.phase!=HTTP_OFFER){
+        if(!tab->request||tab->reply.phase!=HTTP_OFFER){
             modal_error("İndirme isteğinin süresi doldu. Sayfayı yenile.");return false;
         }
-        const char *reason=download_begin(value,response.length);
+        const char *reason=download_begin(value,tab->reply.length);
         if(reason){modal_error(reason);return false;}
-        if(!http_accept(download_data)){
+        if(!http_accept(tab->request,download_data)){
             download_cancel();modal_error("Bağlantı kapandı. Sayfayı yenile.");return false;
         }
+        saving=tab;
         COPY(tab->filename,value);
         tab->reply.phase=HTTP_WAITING;progress_shown=now;
         dirty=true;return true;
@@ -274,20 +284,20 @@ void web_keep_file(void){
         "Kaynak şifresiz HTTP kullanıyor. Yalnızca güvendiğin dosyaları kaydet.";
     prompt("Dosyayı kaydet",info,tab->filename,"Kaydet",web_index(),store_file);
 }
-static void complete(WebTab *t){
-    if(response.phase==HTTP_IDLE){
-        t->problem="Bağlantı ayarı değişti. Sayfayı yeniden yükle.";
+static void complete(WebTab *t,const Response *r){
+    if(!r||r->phase==HTTP_IDLE){
+        t->problem=r?"Bağlantı ayarı değişti. Sayfayı yeniden yükle.":"Bağlantı için yeterli bellek yok.";
         t->reply.phase=HTTP_ERROR;
     }else{
-        t->reply=response;t->reply.body=NULL;
-        if(response.phase==HTTP_READY){
-            if(*response.redirect)redirect(t,&response);
-            else if(response.streamed){
-                int id=download_finish();
+        t->reply=*r;t->reply.body=NULL;
+        if(r->phase==HTTP_READY){
+            if(*r->redirect)redirect(t,r);
+            else if(r->streamed){
+                int id=t==saving?download_finish():-1;
                 if(id<0)t->problem="İndirme tamamlanamadı. Disk alanını ve dosya sayısını kontrol et.";
                 else saved(t,id);
-            }else if(response.download){
-                t->file=http_take_file();
+            }else if(r->download){
+                t->file=http_take_file(t->request);
                 if(t->file){
                     filename(t);t->preview_pending=true;
                 }else t->problem="Dosya için yeterli bellek yok.";
@@ -295,36 +305,45 @@ static void complete(WebTab *t){
                 t->page=page_acquire(sizeof *t->page);
                 if(!t->page)t->problem="Belge için yeterli bellek yok.";
                 else {
-                    read_article(t->page,&response);
+                    read_article(t->page,r);
                     logf_("Reader: %d words, %d links\n",t->page->count,t->page->nlinks);
                 }
             }
         }
     }
-    download_cancel();http_cancel();fetching=NULL;dirty=true;
+    stop_request(t);dirty=true;
+}
+static void poll_tab(WebTab *t){
+    if(t->queued){
+        t->queued=false;
+        /* Inline pictures and redirects to another origin never get a
+         * disk sink. An offer alone does not reserve the writer. */
+        u32 limit=volume&&!fs_failed&&!fs_locked&&fs_store_capacity()?FS_FILE_LIMIT:0;
+        t->request=http_begin(&t->reply.addr,limit);
+        if(!t->request){complete(t,NULL);return;}
+    }
+    if(!t->request)return;
+    const Response *r=http_poll(t->request);
+    if(!r||r->phase==HTTP_IDLE||r->phase>=HTTP_READY)complete(t,r);
+    else if(r->phase==HTTP_OFFER){
+        if(t->reply.phase!=HTTP_OFFER){
+            t->reply=*r;t->reply.body=NULL;
+            filename(t);dirty=true;
+        }
+    }else if(r->streamed){
+        t->reply.received=r->received;
+        if(now-progress_shown>=100){progress_shown=now;dirty=true;}
+    }else if(r->phase!=t->reply.phase){t->reply.phase=r->phase;dirty=true;}
 }
 void web_tick(void){
     render_images();
-    if(!fetching){
-        if(tab&&tab->queued)fetching=tab;
-        else for(int i=0;i<web_count;i++)if(tabs[i]->queued){fetching=tabs[i];break;}
-        if(!fetching){next_image();return;}
-        fetching->queued=false;
-        /* Only explicit document loads can offer a large file. Inline
-         * images stay on the bounded preview path, with no disk access. */
-        if(http_begin(&fetching->reply.addr)&&volume&&!fs_failed&&!fs_locked&&fs_store_capacity())
-            http_offer_limit(FS_FILE_LIMIT);
-    }
-    if(http_loading())http_pump();
-    if(fetch_image){if(!http_loading())complete_image();return;}
-    if(!http_loading())complete(fetching);
-    else if(response.phase==HTTP_OFFER){
-        if(fetching->reply.phase!=HTTP_OFFER){
-            fetching->reply=response;fetching->reply.body=NULL;
-            filename(fetching);dirty=true;
-        }
-    }else if(response.streamed){
-        fetching->reply.received=response.received;
-        if(now-progress_shown>=100){progress_shown=now;dirty=true;}
-    }else if(response.phase!=fetching->reply.phase){fetching->reply.phase=response.phase;dirty=true;}
+    /* The selected tab gets first use of free memory. Every other tab
+     * still receives a bounded pump, including a held download offer. */
+    if(tab)poll_tab(tab);
+    for(int i=0;i<web_count;i++)if(tabs[i]!=tab)poll_tab(tabs[i]);
+    if(image_request){
+        /* A different tab may have started a preview while this picture
+         * was in flight. Wait for the single decoder to become available. */
+        if(!decoding)poll_image();
+    }else next_image();
 }
